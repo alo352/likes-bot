@@ -36,7 +36,6 @@ GHOST_LIKE_API_TEMPLATE = os.getenv(
     "GHOST_LIKE_API_TEMPLATE",
     "https://fflikebd.site/ghostxlike?region={region}&uid={uid}&userkey={userkey}",
 )
-GHOST_FALLBACK_ADDED_LIKES = int(os.getenv("GHOST_FALLBACK_ADDED_LIKES", "181"))
 
 # Суроғаи эҳтиётӣ (агар барои check-id / status лозим шавад)
 LIKES_API_KEY = os.getenv("API_KEY", "")
@@ -557,7 +556,7 @@ async def handle_private_messages(update: Update, context: ContextTypes.DEFAULT_
         )
 
 
-def _extract_first_str(container: dict, keys: tuple, default: str = "N/A") -> str:
+def _extract_first_str(container: dict, keys: tuple, default: str = "") -> str:
     if not isinstance(container, dict):
         return default
     lower_map = {str(k).lower(): v for k, v in container.items()}
@@ -566,6 +565,20 @@ def _extract_first_str(container: dict, keys: tuple, default: str = "N/A") -> st
         if v is not None and str(v).strip() != "":
             return str(v).strip()
     return default
+
+
+def _collect_all_strings(obj) -> str:
+    parts = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            parts.append(str(k))
+            parts.append(_collect_all_strings(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            parts.append(_collect_all_strings(item))
+    elif obj is not None:
+        parts.append(str(obj))
+    return " ".join(parts)
 
 
 async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEFAULT_REGION) -> dict:
@@ -628,82 +641,89 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEF
                 data = {"raw_text": raw}
 
             raw_first = data if isinstance(data, dict) else {"raw": str(data)}
+            details = data.get("data", {}) if isinstance(data, dict) and isinstance(data.get("data"), dict) else (data if isinstance(data, dict) else {})
 
-            if isinstance(data, dict):
-                details = data.get("data", {}) if isinstance(data.get("data"), dict) else data
+            nickname = _extract_first_str(
+                details,
+                ("PlayerNickname", "nickname", "name", "player_name"),
+                _extract_first_str(data if isinstance(data, dict) else {}, ("PlayerNickname", "nickname", "name"), "Player"),
+            )
+            resp_uid = _extract_first_str(
+                details,
+                ("UID", "uid", "player_id"),
+                _extract_first_str(data if isinstance(data, dict) else {}, ("UID", "uid"), uid),
+            )
+            first_before = _extract_first_str(
+                details,
+                ("LikesbeforeCommand", "before", "likes_before", "before_likes", "initial_likes"),
+                _extract_first_str(data if isinstance(data, dict) else {}, ("LikesbeforeCommand", "before", "likes_before"), "N/A"),
+            )
+            last_after = _extract_first_str(
+                details,
+                ("LikesafterCommand", "after", "likes_after", "after_likes", "final_likes", "current_likes"),
+                _extract_first_str(data if isinstance(data, dict) else {}, ("LikesafterCommand", "after", "likes_after"), "N/A"),
+            )
 
-                nickname = _extract_first_str(
-                    details,
-                    ("PlayerNickname", "nickname", "name", "player_name"),
-                    _extract_first_str(data, ("PlayerNickname", "nickname", "name"), "Player"),
-                )
-                resp_uid = _extract_first_str(
-                    details,
-                    ("UID", "uid", "player_id"),
-                    _extract_first_str(data, ("UID", "uid"), uid),
-                )
-                first_before = _extract_first_str(
-                    details,
-                    ("LikesbeforeCommand", "before", "likes_before", "before_likes", "initial_likes"),
-                    _extract_first_str(data, ("LikesbeforeCommand", "before", "likes_before"), "N/A"),
-                )
-                last_after = _extract_first_str(
-                    details,
-                    ("LikesafterCommand", "after", "likes_after", "after_likes", "final_likes", "current_likes"),
-                    _extract_first_str(data, ("LikesafterCommand", "after", "likes_after"), "N/A"),
-                )
+            combined_text = (raw + " " + _collect_all_strings(raw_first)).lower()
+            already_liked_markers = (
+                "уже понравилось",
+                "already liked",
+                "already_liked",
+                "daily limit",
+                "max likes",
+                "limit reached",
+            )
+            if any(marker in combined_text for marker in already_liked_markers):
+                return {
+                    "total_added": 0,
+                    "first_before": first_before,
+                    "last_after": last_after,
+                    "nickname": nickname,
+                    "uid": resp_uid,
+                    "error": "Ин UID аллакай лайк гирифтааст (лимити рӯзона пур аст)",
+                    "raw_first": raw_first,
+                }
 
-                raw_text_lower = raw.lower()
-                if "уже понравилось" in raw_text_lower or "already liked" in raw_text_lower:
-                    return {
-                        "total_added": 0,
-                        "first_before": first_before,
-                        "last_after": last_after,
-                        "nickname": nickname,
-                        "uid": resp_uid,
-                        "error": "Лимити рӯзонаи аккаунти бозӣ пур шудааст",
-                        "raw_first": raw_first,
-                    }
+            if isinstance(data, dict) and data.get("success") is False:
+                last_error = str(data.get("error") or data.get("message") or f"HTTP {http_status}")
+                return {
+                    "total_added": 0,
+                    "first_before": first_before,
+                    "last_after": last_after,
+                    "nickname": nickname,
+                    "uid": resp_uid,
+                    "error": last_error,
+                    "raw_first": raw_first,
+                }
 
-                explicit_success = data.get("success")
-                if explicit_success is False:
-                    last_error = str(data.get("error") or data.get("message") or f"HTTP {http_status}")
-                    return {
-                        "total_added": 0,
-                        "first_before": first_before,
-                        "last_after": last_after,
-                        "nickname": nickname,
-                        "uid": resp_uid,
-                        "error": last_error,
-                        "raw_first": raw_first,
-                    }
+            added_str = _extract_first_str(
+                details,
+                ("LikesGivenByAPI", "likes_added", "added", "given_likes", "count"),
+                _extract_first_str(data if isinstance(data, dict) else {}, ("LikesGivenByAPI", "likes_added", "added"), ""),
+            )
 
-                added_str = _extract_first_str(
-                    details,
-                    ("LikesGivenByAPI", "likes_added", "added", "given_likes", "count"),
-                    _extract_first_str(data, ("LikesGivenByAPI", "likes_added", "added"), ""),
-                )
+            if added_str.isdigit():
+                total_added = int(added_str)
+            elif first_before.isdigit() and last_after.isdigit():
+                diff = int(last_after) - int(first_before)
+                total_added = diff if diff > 0 else 0
+            else:
+                total_added = 0
+                if not last_error:
+                    last_error = "Сервер миқдори лайкҳои замшударо тасдиқ накард ё аллакай иҷро шудааст"
 
-                if added_str.isdigit() and int(added_str) > 0:
-                    total_added = int(added_str)
-                elif http_status == 200 and (
-                    explicit_success is True
-                    or "завершен" in raw_text_lower
-                    or "completed" in raw_text_lower
-                    or "success" in raw_text_lower
-                    or "like" in raw_text_lower
-                ):
-                    total_added = GHOST_FALLBACK_ADDED_LIKES
-                else:
-                    last_error = str(data.get("error") or data.get("message") or raw[:120] or f"HTTP {http_status}")
+            if total_added <= 0 and first_before.isdigit() and last_after.isdigit() and int(last_after) <= int(first_before):
+                total_added = 0
+                if not last_error:
+                    last_error = "Ин UID аллакай лайк гирифтааст (лимити рӯзона пур аст)"
 
         except Exception as e:
             last_error = str(e)
 
     return {
         "total_added": total_added,
-        "first_before": first_before,
-        "last_after": last_after,
+        "first_before": first_before if first_before else "N/A",
+        "last_after": last_after if last_after else "N/A",
         "nickname": nickname,
         "uid": resp_uid,
         "error": last_error,
@@ -775,7 +795,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "⚠️ <b>ТАРЗИ ИСТИФОДАБАРӢ</b>\n"
             "━━━━━━━━━━━\n"
             f"👉 <code>/like {{UID}}</code> ё <code>/like {DEFAULT_LIKES_AMOUNT} {{UID}}</code>\n"
-            "📌 Намуна: <code>/like 12733106077</code>",
+            "📌 Намуна: <code>/like 15853201485</code>",
             parse_mode="HTML",
             reply_markup=DEVELOPER_KEYBOARD,
         )
@@ -784,7 +804,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not amount_str.isdigit() or not uid.isdigit() or not (7 <= len(uid) <= 15):
         await update.message.reply_text(
             "❌ **ФОРМАТИ ХАТО!**\n"
-            "📌 `/like 12733106077`",
+            "📌 `/like 15853201485`",
             parse_mode="Markdown",
         )
         return
@@ -916,13 +936,15 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db_cache["user_history"] = user_history
                 await save_state()
 
-            err_reason = escape_html(res.get("error") or "Лимити рӯзонаи ин UID пур аст")
+            err_reason = escape_html(res.get("error") or "Ин UID аллакай лайк гирифтааст")
+            resp_nick = escape_html(res.get("nickname") or "Player")
             unlock_ts = time.time() + COOLDOWN_TIME
             rem_hms = format_hms(COOLDOWN_TIME)
             unlock_str = format_unlock_clock(unlock_ts)
             err_text = (
-                "⏳ <b>ЛИМИТИ РӮЗОНАИ ИН UID ПУР АСТ!</b>\n"
+                "⚠️ <b>ИН UID АЛЛАКАЙ ЛАЙК ГИРИФТААСТ!</b>\n"
                 "━━━━━━━━━━━\n"
+                f"🎮 <b>Бозингар:</b> <code>{resp_nick}</code>\n"
                 f"🆔 <b>UID:</b> <code>{uid}</code>\n"
                 f"ℹ️ <i>Сабаб: {err_reason}.</i>\n\n"
                 f"⏳ <b>Боқимонда:</b> <code>{rem_hms}</code>\n"
@@ -1090,7 +1112,7 @@ async def checkid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args or not context.args[0].strip().isdigit() or not (7 <= len(context.args[0].strip()) <= 15):
         await update.message.reply_text(
             "📌 <b>ТАРЗИ САНҶИШИ UID:</b>\n"
-            "👉 <code>/checkid 12733106077</code>",
+            "👉 <code>/checkid 15853201485</code>",
             parse_mode="HTML",
         )
         return
@@ -1203,7 +1225,7 @@ async def reset_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if not context.args:
-        await update.message.reply_text("📌 Намуна: `/reset 12733106077` (UID ё TG ID)", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/reset 15853201485` (UID ё TG ID)", parse_mode="Markdown")
         return
 
     target = context.args[0].strip()
@@ -1246,7 +1268,7 @@ async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if not context.args:
-        await update.message.reply_text("📌 Намуна: `/check 12733106077`", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/check 15853201485`", parse_mode="Markdown")
         return
     target = context.args[0].strip()
     await load_state()
@@ -1310,7 +1332,7 @@ async def addvip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if len(context.args) < 2 or not context.args[0].isdigit() or not context.args[1].isdigit():
-        await update.message.reply_text("📌 Намуна: `/addvip 12733106077 5`", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/addvip 15853201485 5`", parse_mode="Markdown")
         return
     uid = context.args[0].strip()
     days = int(context.args[1].strip())
@@ -1325,7 +1347,7 @@ async def delvip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if not context.args or not context.args[0].isdigit():
-        await update.message.reply_text("📌 Намуна: `/delvip 12733106077`", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/delvip 15853201485`", parse_mode="Markdown")
         return
     uid = context.args[0].strip()
     await load_state()
