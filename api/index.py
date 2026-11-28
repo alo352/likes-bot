@@ -34,7 +34,7 @@ GHOST_USER_KEY = os.getenv("GHOST_USER_KEY", "JIBON-SPCDZ3KG8KPWL6")
 GHOST_DEFAULT_REGION = os.getenv("GHOST_DEFAULT_REGION", "RU")
 GHOST_LIKE_API_TEMPLATE = os.getenv(
     "GHOST_LIKE_API_TEMPLATE",
-    "https://fflikebd.site/ghostxlike?region={region}&uid={uid}&userkey={userkey}",
+    "https://fflikebd.site/ghostxlike?region={region}&uid={uid}&pkgorder=200lk&userkey={userkey}",
 )
 
 # Суроғаи эҳтиётӣ (агар барои check-id / status лозим шавад)
