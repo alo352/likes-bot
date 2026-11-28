@@ -610,7 +610,7 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEF
 
     async with aiohttp.ClientSession() as session:
         try:
-            async with session.get(url, timeout=25) as resp:
+            async with session.get(url, timeout=120) as resp:
                 raw = await resp.text()
                 http_status = resp.status
 
@@ -731,17 +731,23 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEF
     }
 
 
-async def run_kinematic_animation(progress_msg, uid: str, amount: int, vip_flag: bool = False, has_gif: bool = False):
+async def run_kinematic_animation(progress_msg, uid: str, amount: int, vip_flag: bool = False, has_gif: bool = False, api_task=None):
     badge = "👑 <b>PARNETKA VIP</b>" if vip_flag else "⚡️ <b>PARNETKA ENGINE</b>"
     frames = [
-        ("⠋", "Пайвастшавӣ ба сервер...", "▰▱▱▱▱▱▱▱", "14%"),
-        ("⠙", "Санҷиши профили UID...", "▰▰▰▱▱▱▱▱", "32%"),
-        ("⠹", f"Омодасозии +{amount} лайк...", "▰▰▰▰▰▱▱▱", "58%"),
-        ("⠸", "Фиристодани лайкҳо...", "▰▰▰▰▰▰▰▱", "84%"),
+        ("⠋", "Пайвастшавӣ ба сервер (то 120с)...", "▰▱▱▱▱▱▱▱", "12%"),
+        ("⠙", "Санҷиши профили UID...", "▰▰▰▱▱▱▱▱", "28%"),
+        ("⠹", f"Омодасозии +{amount} лайк...", "▰▰▰▰▱▱▱▱", "46%"),
+        ("⠸", "Расондани лайкҳо аз сервер...", "▰▰▰▰▰▱▱▱", "64%"),
+        ("⠼", "Интизори тасдиқи пурраи сервер...", "▰▰▰▰▰▰▱▱", "80%"),
+        ("⠴", "Анҷомёбии фиристодан...", "▰▰▰▰▰▰▰▱", "92%"),
         ("🏆", "Анҷом ёфт! Натиҷа...", "▰▰▰▰▰▰▰▰", "100%"),
     ]
-    for spinner, status, bar, pct in frames:
-        await asyncio.sleep(0.55)
+    for idx, (spinner, status, bar, pct) in enumerate(frames):
+        if api_task is not None and api_task.done() and idx < len(frames) - 1:
+            break
+        await asyncio.sleep(10.0)
+        if api_task is not None and api_task.done() and idx < len(frames) - 1:
+            break
         frame_text = (
             f"{badge} • <code>{uid}</code>\n"
             f"<blockquote>{spinner} <b>{status}</b>\n"
@@ -839,13 +845,13 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 rem_hms = format_hms(unlock_ts - now)
                 unlock_str = format_unlock_clock(unlock_ts)
                 await update.message.reply_text(
-                    "⚠️ <b>ИН АКАУНТ АЛЛАКАЙ ЛАЙК ГИРИФТААСТ!</b>\n"
+                    "⚠️ <b>ИН АКАУНТ АЛЛАКАЙ ЛАЙК ГИРИФТААСТ! (КЭШ)</b>\n"
                     "━━━━━━━━━━━\n"
                     f"🆔 <b>UID:</b> <code>{uid}</code>\n"
                     f"⏳ <b>Боқимонда:</b> <code>{rem_hms}</code>\n"
                     f"🔓 <b>Вақти дубора лайк гирифтан:</b>\n"
                     f"👉 <code>{unlock_str}</code>\n\n"
-                    "🚫 <i>Дархост ба сервер фиристода нашуд (баланс сарф нашуд)!</i>"
+                    "🛡 <i>Дар кэши 24-соата сабт шудааст — ба сервер дархост нарафт (баланс кам нашуд)!</i>"
                     f"{VIP_PROMO_FOOTER}",
                     parse_mode="HTML",
                     reply_markup=DEVELOPER_KEYBOARD,
@@ -944,7 +950,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
 
         api_task = asyncio.create_task(send_likes_batch(uid, amount, GHOST_DEFAULT_REGION))
-        await run_kinematic_animation(progress, uid, amount, vip_flag, has_gif)
+        await run_kinematic_animation(progress, uid, amount, vip_flag, has_gif, api_task=api_task)
         res = await api_task
 
         if res["total_added"] <= 0:
@@ -952,6 +958,13 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             is_already_liked_err = (
                 "аллакай лайк гирифтааст" in err_raw.lower()
                 or "лимити рӯзона" in err_raw.lower()
+                or "уже понравилось" in err_raw.lower()
+                or "already liked" in err_raw.lower()
+                or "already_liked" in err_raw.lower()
+                or "daily limit" in err_raw.lower()
+                or "max likes" in err_raw.lower()
+                or "limit reached" in err_raw.lower()
+                or "тасдиқ накард" in err_raw.lower()
             )
             now_err = time.time()
 
