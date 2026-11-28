@@ -830,6 +830,28 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     memory_uids = db_cache.get("uids", {})
     user_history = db_cache.get("user_history", {})
 
+    if uid in memory_uids:
+        uid_entry_chk = memory_uids[uid]
+        if isinstance(uid_entry_chk, dict) and uid_entry_chk.get("server_blocked"):
+            uid_time_chk = float(uid_entry_chk["time"])
+            if (now - uid_time_chk) < COOLDOWN_TIME:
+                unlock_ts = uid_time_chk + COOLDOWN_TIME
+                rem_hms = format_hms(unlock_ts - now)
+                unlock_str = format_unlock_clock(unlock_ts)
+                await update.message.reply_text(
+                    "⚠️ <b>ИН АКАУНТ АЛЛАКАЙ ЛАЙК ГИРИФТААСТ!</b>\n"
+                    "━━━━━━━━━━━\n"
+                    f"🆔 <b>UID:</b> <code>{uid}</code>\n"
+                    f"⏳ <b>Боқимонда:</b> <code>{rem_hms}</code>\n"
+                    f"🔓 <b>Вақти дубора лайк гирифтан:</b>\n"
+                    f"👉 <code>{unlock_str}</code>\n\n"
+                    "🚫 <i>Дархост ба сервер фиристода нашуд (баланс сарф нашуд)!</i>"
+                    f"{VIP_PROMO_FOOTER}",
+                    parse_mode="HTML",
+                    reply_markup=DEVELOPER_KEYBOARD,
+                )
+                return
+
     if not admin_flag and not vip_flag:
         if uid in memory_uids:
             uid_entry = memory_uids[uid]
@@ -926,19 +948,40 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         res = await api_task
 
         if res["total_added"] <= 0:
+            err_raw = str(res.get("error") or "")
+            is_already_liked_err = (
+                "аллакай лайк гирифтааст" in err_raw.lower()
+                or "лимити рӯзона" in err_raw.lower()
+            )
+            now_err = time.time()
+
+            # 1) Лимити аккаунти Telegram-и корбарро бармегардонем, то ӯ ба UID-и дигар зада тавонад
             if not admin_flag and not vip_flag:
-                memory_uids.pop(uid, None)
-                db_cache["uids"] = memory_uids
                 user_history[tg_user_id] = [
                     item for item in user_history.get(tg_user_id, [])
                     if item["uid"] != uid
                 ]
                 db_cache["user_history"] = user_history
-                await save_state()
 
-            err_reason = escape_html(res.get("error") or "Ин UID аллакай лайк гирифтааст")
+            # 2) Агар сервер гуфт ин UID аллакай лайк гирифтааст, худи UID-ро 24 соат дар кэш мебандем,
+            # то дархости дуюм ба fflikebd.site наравад ва баланс (৳4) сарф нашавад!
+            if is_already_liked_err:
+                memory_uids[uid] = {
+                    "time": now_err,
+                    "user_id": tg_user_id,
+                    "name": tg_full_name,
+                    "server_blocked": True,
+                }
+                db_cache["uids"] = memory_uids
+            elif not admin_flag and not vip_flag:
+                memory_uids.pop(uid, None)
+                db_cache["uids"] = memory_uids
+
+            await save_state()
+
+            err_reason = escape_html(err_raw or "Ин UID аллакай лайк гирифтааст")
             resp_nick = escape_html(res.get("nickname") or "Player")
-            unlock_ts = time.time() + COOLDOWN_TIME
+            unlock_ts = now_err + COOLDOWN_TIME
             rem_hms = format_hms(COOLDOWN_TIME)
             unlock_str = format_unlock_clock(unlock_ts)
             err_text = (
