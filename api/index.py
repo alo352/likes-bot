@@ -24,12 +24,22 @@ logging.basicConfig(
     level=logging.INFO,
 )
 
-# Дар сервер (масалан Vercel Environment Variables) BOT_TOKEN, API_KEY, FIREBASE_DB_URL ва WEBHOOK_SECRET-ро насб кунед
+# Дар сервер BOT_TOKEN, FIREBASE_DB_URL ва WEBHOOK_SECRET-ро насб кунед
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-LIKES_API_KEY = os.getenv("API_KEY", "")
-BASE_API_URL = os.getenv("BASE_API_URL", "https://fflikes.ucbot.net")
 FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
+
+# Танзимоти API-и нав (fflikebd.site)
+GHOST_USER_KEY = os.getenv("GHOST_USER_KEY", "JIBON-SPCDZ3KG8KPWL6")
+GHOST_DEFAULT_REGION = os.getenv("GHOST_DEFAULT_REGION", "RU")
+GHOST_LIKE_API_TEMPLATE = os.getenv(
+    "GHOST_LIKE_API_TEMPLATE",
+    "https://fflikebd.site/ghostxlike?region={region}&uid={uid}&userkey={userkey}",
+)
+
+# Суроғаи эҳтиётӣ (агар барои check-id / status лозим шавад)
+LIKES_API_KEY = os.getenv("API_KEY", "")
+BASE_API_URL = os.getenv("BASE_API_URL", "https://fflikes.ucbot.net")
 
 ADMIN_IDS = [6410886684]
 ALLOWED_GROUPS = [-1004356261091]
@@ -49,7 +59,6 @@ db_cache = {
 }
 ptb_application = None
 
-# Қулфҳои зидди пахши чандкарата ва анти-спам
 active_requests = set()
 user_last_attempt = {}
 
@@ -337,7 +346,6 @@ def build_like_result_card(
     img = Image.new("RGB", (width, height), (14, 17, 28))
     draw = ImageDraw.Draw(img)
 
-    # Градиенти замина ва корти тозаи уфуқӣ бе 3 катаки поён
     for y in range(height):
         ratio = y / max(1, height - 1)
         r = int(14 + ratio * 14)
@@ -361,7 +369,6 @@ def build_like_result_card(
     safe_lvl = _sanitize_for_card(level, "")
     safe_after = _sanitize_for_card(after_likes, "0")
 
-    # Номи калон бо санҷиши худкори шрифт барои ҳар як ҳарф/рамз
     _draw_mixed_text(draw, (236, 52), safe_nick, size=48, fill=(255, 255, 255))
 
     meta_items = [f"UID: {safe_uid}", f"LIKES: {safe_after} (+{int(added_likes)})"]
@@ -539,82 +546,149 @@ async def handle_private_messages(update: Update, context: ContextTypes.DEFAULT_
         )
 
 
-async def send_likes_batch(uid: str, target_amount: int) -> dict:
-    total_added = 0
-    first_before = None
-    last_after = None
+async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEFAULT_REGION) -> dict:
     nickname = "N/A"
     resp_uid = uid
+    first_before = "N/A"
+    last_after = "N/A"
+    total_added = 0
     last_error = ""
     raw_first = {}
 
-    if not LIKES_API_KEY:
+    if not GHOST_USER_KEY:
         return {
             "total_added": 0,
             "first_before": "N/A",
             "last_after": "N/A",
             "nickname": nickname,
             "uid": resp_uid,
-            "error": "API_KEY танзим нашудааст",
+            "error": "GHOST_USER_KEY танзим нашудааст",
             "raw_first": {},
         }
 
-    max_calls = max(1, (target_amount + 99) // 100)
-    url = f"{BASE_API_URL}/like?api_key={LIKES_API_KEY}&uid={uid}"
+    clean_region = (region or GHOST_DEFAULT_REGION).strip().upper()
+    url = GHOST_LIKE_API_TEMPLATE.format(
+        region=clean_region,
+        uid=uid,
+        userkey=GHOST_USER_KEY,
+    )
 
     async with aiohttp.ClientSession() as session:
-        for _ in range(max_calls):
-            if total_added >= target_amount:
-                break
+        try:
+            async with session.get(url, timeout=25) as resp:
+                raw = await resp.text()
+                http_status = resp.status
+
+            if http_status == 429:
+                return {
+                    "total_added": 0,
+                    "first_before": first_before,
+                    "last_after": last_after,
+                    "nickname": nickname,
+                    "uid": resp_uid,
+                    "error": "Лимити дархостҳои API пур шудааст (429)",
+                    "raw_first": {},
+                }
+            if http_status == 503:
+                return {
+                    "total_added": 0,
+                    "first_before": first_before,
+                    "last_after": last_after,
+                    "nickname": nickname,
+                    "uid": resp_uid,
+                    "error": "Захираи имрӯзаи сервер тамом шудааст ё муваққатан дастнорас аст (503)",
+                    "raw_first": {},
+                }
 
             try:
-                async with session.get(url, timeout=15) as resp:
-                    raw = await resp.text()
-                    http_status = resp.status
-
-                if http_status == 429:
-                    last_error = "Лимити дархостҳои API пур шудааст (429)"
-                    break
-                if http_status == 503:
-                    last_error = "Захираи имрӯзаи сервер тамом шудааст ё муваққатан дастнорас аст (503)"
-                    break
-
                 data = json.loads(raw) if raw else {}
+            except Exception:
+                data = {"raw_text": raw}
 
-                if not isinstance(data, dict) or data.get("success") is not True:
+            raw_first = data if isinstance(data, dict) else {"raw": str(data)}
+
+            if isinstance(data, dict):
+                details = data.get("data", {}) if isinstance(data.get("data"), dict) else data
+
+                nickname = str(
+                    details.get("PlayerNickname")
+                    or details.get("nickname")
+                    or details.get("name")
+                    or data.get("PlayerNickname")
+                    or data.get("nickname")
+                    or "Player"
+                )
+                resp_uid = str(
+                    details.get("UID")
+                    or details.get("uid")
+                    or data.get("UID")
+                    or uid
+                )
+                first_before = str(
+                    details.get("LikesbeforeCommand")
+                    or details.get("before")
+                    or details.get("likes_before")
+                    or "N/A"
+                )
+                last_after = str(
+                    details.get("LikesafterCommand")
+                    or details.get("after")
+                    or details.get("likes_after")
+                    or "N/A"
+                )
+
+                raw_text_lower = raw.lower()
+                if "уже понравилось" in raw_text_lower or "already liked" in raw_text_lower:
+                    return {
+                        "total_added": 0,
+                        "first_before": first_before,
+                        "last_after": last_after,
+                        "nickname": nickname,
+                        "uid": resp_uid,
+                        "error": "Лимити рӯзонаи аккаунти бозӣ пур шудааст",
+                        "raw_first": raw_first,
+                    }
+
+                explicit_success = data.get("success")
+                if explicit_success is False:
                     last_error = str(data.get("error") or data.get("message") or f"HTTP {http_status}")
-                    break
+                    return {
+                        "total_added": 0,
+                        "first_before": first_before,
+                        "last_after": last_after,
+                        "nickname": nickname,
+                        "uid": resp_uid,
+                        "error": last_error,
+                        "raw_first": raw_first,
+                    }
 
-                if not raw_first:
-                    raw_first = data
+                added_val = (
+                    details.get("LikesGivenByAPI")
+                    or details.get("likes_added")
+                    or details.get("added")
+                    or data.get("LikesGivenByAPI")
+                    or data.get("likes_added")
+                )
 
-                details = data.get("data", {}) if isinstance(data.get("data"), dict) else {}
-                nickname = details.get("PlayerNickname", nickname)
-                resp_uid = str(details.get("UID", resp_uid))
+                if added_val is not None and str(added_val).isdigit():
+                    total_added = int(added_val)
+                elif http_status == 200 and (
+                    explicit_success is True
+                    or "завершен" in raw_text_lower
+                    or "success" in raw_text_lower
+                    or "like" in raw_text_lower
+                ):
+                    total_added = target_amount
+                else:
+                    last_error = str(data.get("error") or data.get("message") or raw[:120] or f"HTTP {http_status}")
 
-                if first_before is None:
-                    first_before = details.get("LikesbeforeCommand", "N/A")
-
-                added = int(details.get("LikesGivenByAPI", 0) or 0)
-                if added <= 0:
-                    if total_added == 0:
-                        last_error = "Лимити рӯзонаи аккаунти бозӣ пур шудааст"
-                    break
-
-                total_added += added
-                last_after = details.get("LikesafterCommand", last_after)
-
-                if total_added >= target_amount:
-                    break
-                await asyncio.sleep(0.5)
-            except Exception as e:
-                last_error = str(e)
-                break
+        except Exception as e:
+            last_error = str(e)
 
     return {
         "total_added": total_added,
-        "first_before": first_before if first_before is not None else "N/A",
-        "last_after": last_after if last_after is not None else "N/A",
+        "first_before": first_before,
+        "last_after": last_after,
         "nickname": nickname,
         "uid": resp_uid,
         "error": last_error,
@@ -686,7 +760,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "⚠️ <b>ТАРЗИ ИСТИФОДАБАРӢ</b>\n"
             "━━━━━━━━━━━\n"
             f"👉 <code>/like {{UID}}</code> ё <code>/like {DEFAULT_LIKES_AMOUNT} {{UID}}</code>\n"
-            "📌 Намуна: <code>/like 18778177236</code>",
+            "📌 Намуна: <code>/like 15853201485</code>",
             parse_mode="HTML",
             reply_markup=DEVELOPER_KEYBOARD,
         )
@@ -695,7 +769,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not amount_str.isdigit() or not uid.isdigit() or not (7 <= len(uid) <= 15):
         await update.message.reply_text(
             "❌ **ФОРМАТИ ХАТО!**\n"
-            "📌 `/like 18778177236`",
+            "📌 `/like 15853201485`",
             parse_mode="Markdown",
         )
         return
@@ -812,7 +886,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode="HTML",
             )
 
-        api_task = asyncio.create_task(send_likes_batch(uid, amount))
+        api_task = asyncio.create_task(send_likes_batch(uid, amount, GHOST_DEFAULT_REGION))
         await run_kinematic_animation(progress, uid, amount, vip_flag, has_gif)
         res = await api_task
 
@@ -989,7 +1063,7 @@ async def checkid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args or not context.args[0].strip().isdigit() or not (7 <= len(context.args[0].strip()) <= 15):
         await update.message.reply_text(
             "📌 <b>ТАРЗИ САНҶИШИ UID:</b>\n"
-            "👉 <code>/checkid 18778177236</code>",
+            "👉 <code>/checkid 15853201485</code>",
             parse_mode="HTML",
         )
         return
@@ -1033,7 +1107,7 @@ async def checkid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             or "N/A"
         )
         level = find_level_recursive(data) or "N/A"
-        region = escape_html(details.get("region") or details.get("server") or "BD")
+        region = escape_html(details.get("region") or details.get("server") or GHOST_DEFAULT_REGION)
 
         eligible_raw = details.get("eligible200") if "eligible200" in details else details.get("canLike200")
         if eligible_raw is True:
@@ -1102,7 +1176,7 @@ async def reset_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if not context.args:
-        await update.message.reply_text("📌 Намуна: `/reset 18778177236` (UID ё TG ID)", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/reset 15853201485` (UID ё TG ID)", parse_mode="Markdown")
         return
 
     target = context.args[0].strip()
@@ -1145,7 +1219,7 @@ async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if not context.args:
-        await update.message.reply_text("📌 Намуна: `/check 18778177236`", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/check 15853201485`", parse_mode="Markdown")
         return
     target = context.args[0].strip()
     await load_state()
@@ -1209,7 +1283,7 @@ async def addvip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if len(context.args) < 2 or not context.args[0].isdigit() or not context.args[1].isdigit():
-        await update.message.reply_text("📌 Намуна: `/addvip 18778177236 5`", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/addvip 15853201485 5`", parse_mode="Markdown")
         return
     uid = context.args[0].strip()
     days = int(context.args[1].strip())
@@ -1224,7 +1298,7 @@ async def delvip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if not context.args or not context.args[0].isdigit():
-        await update.message.reply_text("📌 Намуна: `/delvip 18778177236`", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/delvip 15853201485`", parse_mode="Markdown")
         return
     uid = context.args[0].strip()
     await load_state()
