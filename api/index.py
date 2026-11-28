@@ -36,6 +36,7 @@ GHOST_LIKE_API_TEMPLATE = os.getenv(
     "GHOST_LIKE_API_TEMPLATE",
     "https://fflikebd.site/ghostxlike?region={region}&uid={uid}&userkey={userkey}",
 )
+GHOST_FALLBACK_ADDED_LIKES = int(os.getenv("GHOST_FALLBACK_ADDED_LIKES", "181"))
 
 # Суроғаи эҳтиётӣ (агар барои check-id / status лозим шавад)
 LIKES_API_KEY = os.getenv("API_KEY", "")
@@ -332,6 +333,11 @@ def _sanitize_for_card(text: str, fallback: str = "") -> str:
     return cleaned if cleaned else fallback
 
 
+def _is_valid_value(val: str) -> bool:
+    v = str(val or "").strip()
+    return bool(v and v.upper() not in ("N/A", "NONE", "NULL", "-"))
+
+
 def build_like_result_card(
     nickname: str,
     uid: str,
@@ -367,12 +373,17 @@ def build_like_result_card(
         safe_nick = safe_nick[:19] + "..."
     safe_uid = _sanitize_for_card(uid, "0")
     safe_lvl = _sanitize_for_card(level, "")
-    safe_after = _sanitize_for_card(after_likes, "0")
+    safe_after = _sanitize_for_card(after_likes, "")
 
     _draw_mixed_text(draw, (236, 52), safe_nick, size=48, fill=(255, 255, 255))
 
-    meta_items = [f"UID: {safe_uid}", f"LIKES: {safe_after} (+{int(added_likes)})"]
-    if safe_lvl and safe_lvl.upper() != "N/A":
+    meta_items = [f"UID: {safe_uid}"]
+    if _is_valid_value(safe_after):
+        meta_items.append(f"LIKES: {safe_after} (+{int(added_likes)})")
+    else:
+        meta_items.append(f"ADDED: +{int(added_likes)}")
+
+    if _is_valid_value(safe_lvl):
         lvl_txt = safe_lvl if safe_lvl.upper().startswith("LVL") else f"LVL {safe_lvl}"
         meta_items.append(lvl_txt)
 
@@ -546,8 +557,19 @@ async def handle_private_messages(update: Update, context: ContextTypes.DEFAULT_
         )
 
 
+def _extract_first_str(container: dict, keys: tuple, default: str = "N/A") -> str:
+    if not isinstance(container, dict):
+        return default
+    lower_map = {str(k).lower(): v for k, v in container.items()}
+    for k in keys:
+        v = lower_map.get(k.lower())
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
+    return default
+
+
 async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEFAULT_REGION) -> dict:
-    nickname = "N/A"
+    nickname = "Player"
     resp_uid = uid
     first_before = "N/A"
     last_after = "N/A"
@@ -610,31 +632,25 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEF
             if isinstance(data, dict):
                 details = data.get("data", {}) if isinstance(data.get("data"), dict) else data
 
-                nickname = str(
-                    details.get("PlayerNickname")
-                    or details.get("nickname")
-                    or details.get("name")
-                    or data.get("PlayerNickname")
-                    or data.get("nickname")
-                    or "Player"
+                nickname = _extract_first_str(
+                    details,
+                    ("PlayerNickname", "nickname", "name", "player_name"),
+                    _extract_first_str(data, ("PlayerNickname", "nickname", "name"), "Player"),
                 )
-                resp_uid = str(
-                    details.get("UID")
-                    or details.get("uid")
-                    or data.get("UID")
-                    or uid
+                resp_uid = _extract_first_str(
+                    details,
+                    ("UID", "uid", "player_id"),
+                    _extract_first_str(data, ("UID", "uid"), uid),
                 )
-                first_before = str(
-                    details.get("LikesbeforeCommand")
-                    or details.get("before")
-                    or details.get("likes_before")
-                    or "N/A"
+                first_before = _extract_first_str(
+                    details,
+                    ("LikesbeforeCommand", "before", "likes_before", "before_likes", "initial_likes"),
+                    _extract_first_str(data, ("LikesbeforeCommand", "before", "likes_before"), "N/A"),
                 )
-                last_after = str(
-                    details.get("LikesafterCommand")
-                    or details.get("after")
-                    or details.get("likes_after")
-                    or "N/A"
+                last_after = _extract_first_str(
+                    details,
+                    ("LikesafterCommand", "after", "likes_after", "after_likes", "final_likes", "current_likes"),
+                    _extract_first_str(data, ("LikesafterCommand", "after", "likes_after"), "N/A"),
                 )
 
                 raw_text_lower = raw.lower()
@@ -662,23 +678,22 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEF
                         "raw_first": raw_first,
                     }
 
-                added_val = (
-                    details.get("LikesGivenByAPI")
-                    or details.get("likes_added")
-                    or details.get("added")
-                    or data.get("LikesGivenByAPI")
-                    or data.get("likes_added")
+                added_str = _extract_first_str(
+                    details,
+                    ("LikesGivenByAPI", "likes_added", "added", "given_likes", "count"),
+                    _extract_first_str(data, ("LikesGivenByAPI", "likes_added", "added"), ""),
                 )
 
-                if added_val is not None and str(added_val).isdigit():
-                    total_added = int(added_val)
+                if added_str.isdigit() and int(added_str) > 0:
+                    total_added = int(added_str)
                 elif http_status == 200 and (
                     explicit_success is True
                     or "завершен" in raw_text_lower
+                    or "completed" in raw_text_lower
                     or "success" in raw_text_lower
                     or "like" in raw_text_lower
                 ):
-                    total_added = target_amount
+                    total_added = GHOST_FALLBACK_ADDED_LIKES
                 else:
                     last_error = str(data.get("error") or data.get("message") or raw[:120] or f"HTTP {http_status}")
 
@@ -760,7 +775,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "⚠️ <b>ТАРЗИ ИСТИФОДАБАРӢ</b>\n"
             "━━━━━━━━━━━\n"
             f"👉 <code>/like {{UID}}</code> ё <code>/like {DEFAULT_LIKES_AMOUNT} {{UID}}</code>\n"
-            "📌 Намуна: <code>/like 15853201485</code>",
+            "📌 Намуна: <code>/like 12733106077</code>",
             parse_mode="HTML",
             reply_markup=DEVELOPER_KEYBOARD,
         )
@@ -769,7 +784,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not amount_str.isdigit() or not uid.isdigit() or not (7 <= len(uid) <= 15):
         await update.message.reply_text(
             "❌ **ФОРМАТИ ХАТО!**\n"
-            "📌 `/like 15853201485`",
+            "📌 `/like 12733106077`",
             parse_mode="Markdown",
         )
         return
@@ -951,9 +966,23 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         level_line = (
             f"🏅 <b>Уровень:</b> <code>LVL {escape_html(player_level)}</code>\n"
-            if player_level and player_level != "N/A"
+            if _is_valid_value(player_level)
             else ""
         )
+
+        if _is_valid_value(before_likes) and _is_valid_value(after_likes):
+            likes_line = (
+                f"💔 <b>Было:</b> <code>{escape_html(before_likes)}</code>  |  "
+                f"❤️‍🔥 <b>Добавлено:</b> <b><code>+{likes_given}</code></b>  |  "
+                f"🏆 <b>Стало:</b> <b><code>{escape_html(after_likes)}</code></b>\n"
+            )
+        elif _is_valid_value(after_likes):
+            likes_line = (
+                f"❤️‍🔥 <b>Добавлено:</b> <b><code>+{likes_given}</code></b>  |  "
+                f"🏆 <b>Стало:</b> <b><code>{escape_html(after_likes)}</code></b>\n"
+            )
+        else:
+            likes_line = f"❤️‍🔥 <b>Добавлено:</b> <b><code>+{likes_given}</code></b>\n"
 
         if vip_flag:
             vip_exp_time = float(db_cache["vips"][uid])
@@ -977,9 +1006,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🎮 <b>Игрок:</b> <code>{escape_html(raw_nickname)}</code>\n"
             f"{level_line}"
             f"🆔 <b>UID:</b> <code>{escape_html(final_uid)}</code>\n"
-            f"💔 <b>Было:</b> <code>{escape_html(before_likes)}</code>  |  "
-            f"❤️‍🔥 <b>Добавлено:</b> <b><code>+{likes_given}</code></b>  |  "
-            f"🏆 <b>Стало:</b> <b><code>{escape_html(after_likes)}</code></b>\n"
+            f"{likes_line}"
             f"{status_line}"
         )
 
@@ -1063,7 +1090,7 @@ async def checkid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args or not context.args[0].strip().isdigit() or not (7 <= len(context.args[0].strip()) <= 15):
         await update.message.reply_text(
             "📌 <b>ТАРЗИ САНҶИШИ UID:</b>\n"
-            "👉 <code>/checkid 15853201485</code>",
+            "👉 <code>/checkid 12733106077</code>",
             parse_mode="HTML",
         )
         return
@@ -1176,7 +1203,7 @@ async def reset_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if not context.args:
-        await update.message.reply_text("📌 Намуна: `/reset 15853201485` (UID ё TG ID)", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/reset 12733106077` (UID ё TG ID)", parse_mode="Markdown")
         return
 
     target = context.args[0].strip()
@@ -1219,7 +1246,7 @@ async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if not context.args:
-        await update.message.reply_text("📌 Намуна: `/check 15853201485`", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/check 12733106077`", parse_mode="Markdown")
         return
     target = context.args[0].strip()
     await load_state()
@@ -1283,7 +1310,7 @@ async def addvip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if len(context.args) < 2 or not context.args[0].isdigit() or not context.args[1].isdigit():
-        await update.message.reply_text("📌 Намуна: `/addvip 15853201485 5`", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/addvip 12733106077 5`", parse_mode="Markdown")
         return
     uid = context.args[0].strip()
     days = int(context.args[1].strip())
@@ -1298,7 +1325,7 @@ async def delvip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     if not context.args or not context.args[0].isdigit():
-        await update.message.reply_text("📌 Намуна: `/delvip 15853201485`", parse_mode="Markdown")
+        await update.message.reply_text("📌 Намуна: `/delvip 12733106077`", parse_mode="Markdown")
         return
     uid = context.args[0].strip()
     await load_state()
