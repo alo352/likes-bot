@@ -29,13 +29,26 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
-# Танзимоти API-и нав (fflikebd.site)
-GHOST_USER_KEY = os.getenv("GHOST_USER_KEY", "JIBON-SPCDZ3KG8KPWL6")
-GHOST_DEFAULT_REGION = os.getenv("GHOST_DEFAULT_REGION", "RU")
-GHOST_LIKE_API_TEMPLATE = os.getenv(
-    "GHOST_LIKE_API_TEMPLATE",
-    "https://fflikebd.site/ghostxlike?region={region}&uid={uid}&pkgorder=200lk&userkey={userkey}",
+# Танзимоти API-и нав (api.freefirelike.com бо калиди 0U3BYH)
+FFLIKE_API_KEY = os.getenv("FFLIKE_API_KEY", os.getenv("GHOST_USER_KEY", "0U3BYH"))
+FFLIKE_BASE_URL = os.getenv("FFLIKE_BASE_URL", "https://api.freefirelike.com")
+FFLIKE_LIKE_API_TEMPLATE = os.getenv(
+    "FFLIKE_LIKE_API_TEMPLATE",
+    "https://api.freefirelike.com/like?key={api_key}&uid={uid}",
 )
+FFLIKE_TRACK_API_TEMPLATE = os.getenv(
+    "FFLIKE_TRACK_API_TEMPLATE",
+    "https://api.freefirelike.com/track?key={api_key}&uid={uid}",
+)
+FFLIKE_DETAILS_API_TEMPLATE = os.getenv(
+    "FFLIKE_DETAILS_API_TEMPLATE",
+    "https://api.freefirelike.com/details?key={api_key}",
+)
+FFLIKE_STATES_API_TEMPLATE = os.getenv(
+    "FFLIKE_STATES_API_TEMPLATE",
+    "https://api.freefirelike.com/states?key={api_key}",
+)
+FFLIKE_DEFAULT_REGION = os.getenv("FFLIKE_DEFAULT_REGION", os.getenv("GHOST_DEFAULT_REGION", "RU"))
 
 # Суроғаи эҳтиётӣ (агар барои check-id / status лозим шавад)
 LIKES_API_KEY = os.getenv("API_KEY", "")
@@ -581,7 +594,7 @@ def _collect_all_strings(obj) -> str:
     return " ".join(parts)
 
 
-async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEFAULT_REGION) -> dict:
+async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DEFAULT_REGION) -> dict:
     nickname = "Player"
     resp_uid = uid
     first_before = "N/A"
@@ -590,22 +603,23 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEF
     last_error = ""
     raw_first = {}
 
-    if not GHOST_USER_KEY:
+    if not FFLIKE_API_KEY:
         return {
             "total_added": 0,
             "first_before": "N/A",
             "last_after": "N/A",
             "nickname": nickname,
             "uid": resp_uid,
-            "error": "GHOST_USER_KEY танзим нашудааст",
+            "error": "FFLIKE_API_KEY танзим нашудааст",
             "raw_first": {},
         }
 
-    clean_region = (region or GHOST_DEFAULT_REGION).strip().upper()
-    url = GHOST_LIKE_API_TEMPLATE.format(
-        region=clean_region,
+    clean_region = (region or FFLIKE_DEFAULT_REGION).strip().upper()
+    url = FFLIKE_LIKE_API_TEMPLATE.format(
+        api_key=FFLIKE_API_KEY,
+        key=FFLIKE_API_KEY,
         uid=uid,
-        userkey=GHOST_USER_KEY,
+        region=clean_region,
     )
 
     async with aiohttp.ClientSession() as session:
@@ -708,9 +722,14 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = GHOST_DEF
                 diff = int(last_after) - int(first_before)
                 total_added = diff if diff > 0 else 0
             else:
-                total_added = 0
-                if not last_error:
-                    last_error = "Сервер миқдори лайкҳои замшударо тасдиқ накард ё аллакай иҷро шудааст"
+                # Агар API паёми мусбат баргардонад (масалан status: success/ok ё sent), миқдори дархостшударо ҳисоб мекунем
+                positive_markers = ("success", "sent", "ok", "completed", "done", "успешно", "отправлено")
+                if any(m in combined_text for m in positive_markers) and "error" not in combined_text and "fail" not in combined_text:
+                    total_added = int(target_amount)
+                else:
+                    total_added = 0
+                    if not last_error:
+                        last_error = "Сервер миқдори лайкҳои замшударо тасдиқ накард ё аллакай иҷро шудааст"
 
             if total_added <= 0 and first_before.isdigit() and last_after.isdigit() and int(last_after) <= int(first_before):
                 total_added = 0
@@ -949,7 +968,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode="HTML",
             )
 
-        api_task = asyncio.create_task(send_likes_batch(uid, amount, GHOST_DEFAULT_REGION))
+        api_task = asyncio.create_task(send_likes_batch(uid, amount, FFLIKE_DEFAULT_REGION))
         await run_kinematic_animation(progress, uid, amount, vip_flag, has_gif, api_task=api_task)
         res = await api_task
 
@@ -968,7 +987,6 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             now_err = time.time()
 
-            # 1) Лимити аккаунти Telegram-и корбарро бармегардонем, то ӯ ба UID-и дигар зада тавонад
             if not admin_flag and not vip_flag:
                 user_history[tg_user_id] = [
                     item for item in user_history.get(tg_user_id, [])
@@ -976,8 +994,6 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 ]
                 db_cache["user_history"] = user_history
 
-            # 2) Агар сервер гуфт ин UID аллакай лайк гирифтааст, худи UID-ро 24 соат дар кэш мебандем,
-            # то дархости дуюм ба fflikebd.site наравад ва баланс (৳4) сарф нашавад!
             if is_already_liked_err:
                 memory_uids[uid] = {
                     "time": now_err,
@@ -1179,14 +1195,30 @@ async def checkid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode="HTML",
     )
 
-    url = f"{BASE_API_URL}/check-id?api_key={LIKES_API_KEY}&uid={uid}"
+    track_url = FFLIKE_TRACK_API_TEMPLATE.format(api_key=FFLIKE_API_KEY, key=FFLIKE_API_KEY, uid=uid)
+    fallback_url = f"{BASE_API_URL}/check-id?api_key={LIKES_API_KEY}&uid={uid}"
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.get(url, timeout=10) as resp:
-                raw = await resp.text()
-                status_code = resp.status
+            data = {}
+            status_code = 200
+            raw = ""
+            if FFLIKE_API_KEY:
+                async with session.get(track_url, timeout=10) as resp:
+                    raw = await resp.text()
+                    status_code = resp.status
+                    try:
+                        data = json.loads(raw) if raw else {}
+                    except Exception:
+                        data = {"raw_text": raw}
+            if (status_code != 200 or not isinstance(data, dict) or data.get("success") is False) and LIKES_API_KEY:
+                async with session.get(fallback_url, timeout=10) as resp2:
+                    raw2 = await resp2.text()
+                    status_code = resp2.status
+                    try:
+                        data = json.loads(raw2) if raw2 else {}
+                    except Exception:
+                        data = {"raw_text": raw2}
 
-        data = json.loads(raw) if raw else {}
         if status_code != 200 or not isinstance(data, dict) or data.get("success") is False:
             err_msg = escape_html(data.get("error") or data.get("message") or f"HTTP {status_code}")
             await wait_msg.edit_text(
@@ -1208,11 +1240,12 @@ async def checkid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             details.get("Likes")
             or details.get("likes")
             or details.get("currentLikes")
+            or details.get("LikesafterCommand")
             or details.get("LikesbeforeCommand")
             or "N/A"
         )
         level = find_level_recursive(data) or "N/A"
-        region = escape_html(details.get("region") or details.get("server") or GHOST_DEFAULT_REGION)
+        region = escape_html(details.get("region") or details.get("server") or FFLIKE_DEFAULT_REGION)
 
         eligible_raw = details.get("eligible200") if "eligible200" in details else details.get("canLike200")
         if eligible_raw is True:
@@ -1268,13 +1301,19 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def remain_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
-    if not LIKES_API_KEY:
-        await update.message.reply_text("❌ `API_KEY` танзим нашудааст.", parse_mode="Markdown")
-        return
+    details_url = FFLIKE_DETAILS_API_TEMPLATE.format(api_key=FFLIKE_API_KEY, key=FFLIKE_API_KEY)
     async with aiohttp.ClientSession() as session:
-        async with session.get(f"{BASE_API_URL}/status?api_key={LIKES_API_KEY}", timeout=10) as resp:
-            raw = await resp.text()
-    await update.message.reply_text(f"📊 **БАЛАНС:**\n`{raw}`", parse_mode="Markdown")
+        if FFLIKE_API_KEY:
+            async with session.get(details_url, timeout=10) as resp:
+                raw = await resp.text()
+            await update.message.reply_text(f"📊 **БАЛАНС / DETAILS (`{FFLIKE_API_KEY}`):**\n`{raw[:3500]}`", parse_mode="Markdown")
+            return
+        if LIKES_API_KEY:
+            async with session.get(f"{BASE_API_URL}/status?api_key={LIKES_API_KEY}", timeout=10) as resp:
+                raw = await resp.text()
+            await update.message.reply_text(f"📊 **БАЛАНС:**\n`{raw[:3500]}`", parse_mode="Markdown")
+            return
+    await update.message.reply_text("❌ Калиди API танзим нашудааст.", parse_mode="Markdown")
 
 
 async def reset_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
