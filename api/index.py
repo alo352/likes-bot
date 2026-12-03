@@ -138,9 +138,8 @@ async def load_state():
         cleanup_expired_state(time.time())
         return
     try:
-        timeout = aiohttp.ClientTimeout(total=5)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(FIREBASE_DB_URL) as resp:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(FIREBASE_DB_URL, timeout=5) as resp:
                 if resp.status == 200:
                     fb_data = await resp.json()
                     if isinstance(fb_data, dict):
@@ -160,9 +159,8 @@ async def save_state():
     if not FIREBASE_DB_URL:
         return
     try:
-        timeout = aiohttp.ClientTimeout(total=5)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.put(FIREBASE_DB_URL, json=db_cache):
+        async with aiohttp.ClientSession() as session:
+            async with session.put(FIREBASE_DB_URL, json=db_cache, timeout=5):
                 pass
     except Exception as e:
         logging.error(f"Save state error: {e}")
@@ -266,10 +264,9 @@ async def fetch_player_level(uid: str) -> str:
     if not LIKES_API_KEY:
         return "N/A"
     info_url = f"{BASE_API_URL}/check-id?api_key={LIKES_API_KEY}&uid={uid}"
-    timeout = aiohttp.ClientTimeout(total=4)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with aiohttp.ClientSession() as session:
         try:
-            async with session.get(info_url) as resp:
+            async with session.get(info_url, timeout=4) as resp:
                 if resp.status == 200:
                     text = await resp.text()
                     parsed = json.loads(text)
@@ -344,9 +341,7 @@ def _draw_mixed_text(draw: ImageDraw.ImageDraw, xy, text: str, size: int, fill):
 
 
 def _sanitize_for_card(text: str, fallback: str = "") -> str:
-    cleaned = "".join(
-        ch for ch in str(text or "") if ord(ch) < 0x10000 and ch not in ("\n", "\r", "\t")
-    ).strip()
+    cleaned = "".join(ch for ch in str(text or "") if ord(ch) < 0x10000 and ch not in ("\r", "\n", "\t")).strip()
     return cleaned if cleaned else fallback
 
 
@@ -627,10 +622,9 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DE
         region=clean_region,
     )
 
-    timeout = aiohttp.ClientTimeout(total=120)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with aiohttp.ClientSession() as session:
         try:
-            async with session.get(url) as resp:
+            async with session.get(url, timeout=120) as resp:
                 raw = await resp.text()
                 http_status = resp.status
 
@@ -661,11 +655,7 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DE
                 data = {"raw_text": raw}
 
             raw_first = data if isinstance(data, dict) else {"raw": str(data)}
-            details = (
-                data.get("data", {})
-                if isinstance(data, dict) and isinstance(data.get("data"), dict)
-                else (data if isinstance(data, dict) else {})
-            )
+            details = data.get("data", {}) if isinstance(data, dict) and isinstance(data.get("data"), dict) else (data if isinstance(data, dict) else {})
 
             nickname = _extract_first_str(
                 details,
@@ -732,6 +722,7 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DE
                 diff = int(last_after) - int(first_before)
                 total_added = diff if diff > 0 else 0
             else:
+                # Агар API паёми мусбат баргардонад (масалан status: success/ok ё sent), миқдори дархостшударо ҳисоб мекунем
                 positive_markers = ("success", "sent", "ok", "completed", "done", "успешно", "отправлено")
                 if any(m in combined_text for m in positive_markers) and "error" not in combined_text and "fail" not in combined_text:
                     total_added = int(target_amount)
@@ -864,36 +855,51 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     memory_uids = db_cache.get("uids", {})
     user_history = db_cache.get("user_history", {})
 
-    # Санҷиши лимити 24-соата барои UID ҳатто вақте корбари дигар пас аз лайки админ дархост медиҳад
-    if not admin_flag and not vip_flag and uid in memory_uids:
-        uid_entry = memory_uids[uid]
-        uid_time = float(uid_entry["time"]) if isinstance(uid_entry, dict) else float(uid_entry)
-        elapsed_uid = now - uid_time
-        if elapsed_uid < COOLDOWN_TIME:
-            unlock_ts = uid_time + COOLDOWN_TIME
-            rem_hms = format_hms(unlock_ts - now)
-            unlock_str = format_unlock_clock(unlock_ts)
-            sent_by_admin = bool(isinstance(uid_entry, dict) and uid_entry.get("by_admin"))
-            admin_note = (
-                "👑 <i>Ин лимити 24 соата дорад, чунки аз тарафи <b>Admin @parnetka</b> <b>100 лайк</b> равон карда шудааст!</i>\n"
-                if sent_by_admin
-                else "🚫 <i>Ба ин UID дар 24 соат аз ягон аккаунт лайк зада намешавад!</i>\n"
-            )
-            await update.message.reply_text(
-                "⚠️ <b>ИН АКАУНТ АЛЛАКАЙ ЛАЙК ГИРИФТААСТ!</b>\n"
-                "━━━━━━━━━━━\n"
-                f"🆔 <b>UID:</b> <code>{uid}</code>\n"
-                f"⏳ <b>Боқимонда:</b> <code>{rem_hms}</code>\n"
-                f"🔓 <b>Вақти дубора лайк гирифтан:</b>\n"
-                f"👉 <code>{unlock_str}</code>\n\n"
-                f"{admin_note}"
-                f"{VIP_PROMO_FOOTER}",
-                parse_mode="HTML",
-                reply_markup=DEVELOPER_KEYBOARD,
-            )
-            return
+    if uid in memory_uids:
+        uid_entry_chk = memory_uids[uid]
+        if isinstance(uid_entry_chk, dict) and uid_entry_chk.get("server_blocked"):
+            uid_time_chk = float(uid_entry_chk["time"])
+            if (now - uid_time_chk) < COOLDOWN_TIME:
+                unlock_ts = uid_time_chk + COOLDOWN_TIME
+                rem_hms = format_hms(unlock_ts - now)
+                unlock_str = format_unlock_clock(unlock_ts)
+                await update.message.reply_text(
+                    "⚠️ <b>ИН АКАУНТ АЛЛАКАЙ ЛАЙК ГИРИФТААСТ! (КЭШ)</b>\n"
+                    "━━━━━━━━━━━\n"
+                    f"🆔 <b>UID:</b> <code>{uid}</code>\n"
+                    f"⏳ <b>Боқимонда:</b> <code>{rem_hms}</code>\n"
+                    f"🔓 <b>Вақти дубора лайк гирифтан:</b>\n"
+                    f"👉 <code>{unlock_str}</code>\n\n"
+                    "🛡 <i>Дар кэши 24-соата сабт шудааст — ба сервер дархост нарафт (баланс кам нашуд)!</i>"
+                    f"{VIP_PROMO_FOOTER}",
+                    parse_mode="HTML",
+                    reply_markup=DEVELOPER_KEYBOARD,
+                )
+                return
 
     if not admin_flag and not vip_flag:
+        if uid in memory_uids:
+            uid_entry = memory_uids[uid]
+            uid_time = float(uid_entry["time"]) if isinstance(uid_entry, dict) else float(uid_entry)
+            elapsed_uid = now - uid_time
+            if elapsed_uid < COOLDOWN_TIME:
+                unlock_ts = uid_time + COOLDOWN_TIME
+                rem_hms = format_hms(unlock_ts - now)
+                unlock_str = format_unlock_clock(unlock_ts)
+                await update.message.reply_text(
+                    "⚠️ <b>ИН АКАУНТ АЛЛАКАЙ ЛАЙК ГИРИФТААСТ!</b>\n"
+                    "━━━━━━━━━━━\n"
+                    f"🆔 <b>UID:</b> <code>{uid}</code>\n"
+                    f"⏳ <b>Боқимонда:</b> <code>{rem_hms}</code>\n"
+                    f"🔓 <b>Вақти дубора лайк гирифтан:</b>\n"
+                    f"👉 <code>{unlock_str}</code>\n\n"
+                    "🚫 <i>Ба ин UID дар 24 соат аз ягон аккаунт лайк зада намешавад!</i>"
+                    f"{VIP_PROMO_FOOTER}",
+                    parse_mode="HTML",
+                    reply_markup=DEVELOPER_KEYBOARD,
+                )
+                return
+
         if tg_user_id not in user_history:
             user_history[tg_user_id] = []
 
@@ -937,7 +943,6 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "time": lock_start_time,
                 "user_id": tg_user_id,
                 "name": tg_full_name,
-                "by_admin": False,
             }
             db_cache["uids"] = memory_uids
             user_history[tg_user_id].append({"uid": uid, "time": lock_start_time})
@@ -995,7 +1000,6 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "user_id": tg_user_id,
                     "name": tg_full_name,
                     "server_blocked": True,
-                    "by_admin": bool(admin_flag),
                 }
                 db_cache["uids"] = memory_uids
             elif not admin_flag and not vip_flag:
@@ -1033,21 +1037,11 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         completed_now = time.time()
         likes_given = res["total_added"]
 
-        # Сабти лимити 24-соата барои UID пас аз лайк задани админ (бидуни маҳдуд кардани худи аккаунти админ)
-        if admin_flag and not vip_flag:
-            memory_uids[uid] = {
-                "time": completed_now,
-                "user_id": tg_user_id,
-                "name": "Admin @parnetka",
-                "by_admin": True,
-            }
-            db_cache["uids"] = memory_uids
-        elif not admin_flag and not vip_flag:
+        if not admin_flag and not vip_flag:
             memory_uids[uid] = {
                 "time": completed_now,
                 "user_id": tg_user_id,
                 "name": tg_full_name,
-                "by_admin": False,
             }
             db_cache["uids"] = memory_uids
             for item in user_history.get(tg_user_id, []):
@@ -1203,14 +1197,13 @@ async def checkid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     track_url = FFLIKE_TRACK_API_TEMPLATE.format(api_key=FFLIKE_API_KEY, key=FFLIKE_API_KEY, uid=uid)
     fallback_url = f"{BASE_API_URL}/check-id?api_key={LIKES_API_KEY}&uid={uid}"
-    timeout = aiohttp.ClientTimeout(total=10)
     try:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with aiohttp.ClientSession() as session:
             data = {}
             status_code = 200
             raw = ""
             if FFLIKE_API_KEY:
-                async with session.get(track_url) as resp:
+                async with session.get(track_url, timeout=10) as resp:
                     raw = await resp.text()
                     status_code = resp.status
                     try:
@@ -1218,7 +1211,7 @@ async def checkid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     except Exception:
                         data = {"raw_text": raw}
             if (status_code != 200 or not isinstance(data, dict) or data.get("success") is False) and LIKES_API_KEY:
-                async with session.get(fallback_url) as resp2:
+                async with session.get(fallback_url, timeout=10) as resp2:
                     raw2 = await resp2.text()
                     status_code = resp2.status
                     try:
@@ -1309,15 +1302,14 @@ async def remain_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     details_url = FFLIKE_DETAILS_API_TEMPLATE.format(api_key=FFLIKE_API_KEY, key=FFLIKE_API_KEY)
-    timeout = aiohttp.ClientTimeout(total=10)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
+    async with aiohttp.ClientSession() as session:
         if FFLIKE_API_KEY:
-            async with session.get(details_url) as resp:
+            async with session.get(details_url, timeout=10) as resp:
                 raw = await resp.text()
             await update.message.reply_text(f"📊 **БАЛАНС / DETAILS (`{FFLIKE_API_KEY}`):**\n`{raw[:3500]}`", parse_mode="Markdown")
             return
         if LIKES_API_KEY:
-            async with session.get(f"{BASE_API_URL}/status?api_key={LIKES_API_KEY}") as resp:
+            async with session.get(f"{BASE_API_URL}/status?api_key={LIKES_API_KEY}", timeout=10) as resp:
                 raw = await resp.text()
             await update.message.reply_text(f"📊 **БАЛАНС:**\n`{raw[:3500]}`", parse_mode="Markdown")
             return
