@@ -29,28 +29,16 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
-# Танзимоти API-и нав (api.freefirelike.com бо калиди 0U3BYH)
-FFLIKE_API_KEY = os.getenv("FFLIKE_API_KEY", os.getenv("GHOST_USER_KEY", "0U3BYH"))
-FFLIKE_BASE_URL = os.getenv("FFLIKE_BASE_URL", "https://api.freefirelike.com")
-FFLIKE_LIKE_API_TEMPLATE = os.getenv(
-    "FFLIKE_LIKE_API_TEMPLATE",
-    "https://api.freefirelike.com/like?key={api_key}&uid={uid}",
+# Танзимоти ягонаи сервери лайк (firstsmmpanel.shop)
+FIRST_SHOP_BASE_URL = os.getenv("FIRST_SHOP_BASE_URL", "https://firstsmmpanel.shop/ffapi")
+FIRST_SHOP_API_KEY = os.getenv("FIRST_SHOP_API_KEY", "FS4BCD78B277CB6CD")
+FIRST_SHOP_DEFAULT_SERVER = os.getenv("FIRST_SHOP_DEFAULT_SERVER", "bd")
+FIRST_SHOP_LIKE_TEMPLATE = os.getenv(
+    "FIRST_SHOP_LIKE_TEMPLATE",
+    "https://firstsmmpanel.shop/ffapi/like?uid={uid}&server_name={server_name}&key={api_key}",
 )
-FFLIKE_TRACK_API_TEMPLATE = os.getenv(
-    "FFLIKE_TRACK_API_TEMPLATE",
-    "https://api.freefirelike.com/track?key={api_key}&uid={uid}",
-)
-FFLIKE_DETAILS_API_TEMPLATE = os.getenv(
-    "FFLIKE_DETAILS_API_TEMPLATE",
-    "https://api.freefirelike.com/details?key={api_key}",
-)
-FFLIKE_STATES_API_TEMPLATE = os.getenv(
-    "FFLIKE_STATES_API_TEMPLATE",
-    "https://api.freefirelike.com/states?key={api_key}",
-)
-FFLIKE_DEFAULT_REGION = os.getenv("FFLIKE_DEFAULT_REGION", os.getenv("GHOST_DEFAULT_REGION", "RU"))
 
-# Суроғаи эҳтиётӣ (агар барои check-id / status лозим шавад)
+# Суроғаи иловагӣ танҳо барои check-id (агар лозим шавад)
 LIKES_API_KEY = os.getenv("API_KEY", "")
 BASE_API_URL = os.getenv("BASE_API_URL", "https://fflikes.ucbot.net")
 
@@ -599,7 +587,11 @@ def _collect_all_strings(obj) -> str:
     return " ".join(parts)
 
 
-async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DEFAULT_REGION) -> dict:
+async def send_likes_batch(
+    uid: str,
+    target_amount: int,
+    server_name: str = FIRST_SHOP_DEFAULT_SERVER,
+) -> dict:
     nickname = "Player"
     resp_uid = uid
     first_before = "N/A"
@@ -608,23 +600,25 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DE
     last_error = ""
     raw_first = {}
 
-    if not FFLIKE_API_KEY:
+    if not FIRST_SHOP_API_KEY:
         return {
             "total_added": 0,
             "first_before": "N/A",
             "last_after": "N/A",
             "nickname": nickname,
             "uid": resp_uid,
-            "error": "FFLIKE_API_KEY танзим нашудааст",
+            "error": "FIRST_SHOP_API_KEY танзим нашудааст",
             "raw_first": {},
         }
 
-    clean_region = (region or FFLIKE_DEFAULT_REGION).strip().upper()
-    url = FFLIKE_LIKE_API_TEMPLATE.format(
-        api_key=FFLIKE_API_KEY,
-        key=FFLIKE_API_KEY,
+    clean_server = (server_name or FIRST_SHOP_DEFAULT_SERVER).strip().lower()
+    url = FIRST_SHOP_LIKE_TEMPLATE.format(
         uid=uid,
-        region=clean_region,
+        server_name=clean_server,
+        server=clean_server,
+        region=clean_server,
+        api_key=FIRST_SHOP_API_KEY,
+        key=FIRST_SHOP_API_KEY,
     )
 
     timeout = aiohttp.ClientTimeout(total=120)
@@ -669,8 +663,12 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DE
 
             nickname = _extract_first_str(
                 details,
-                ("PlayerNickname", "nickname", "name", "player_name"),
-                _extract_first_str(data if isinstance(data, dict) else {}, ("PlayerNickname", "nickname", "name"), "Player"),
+                ("PlayerNickname", "nickname", "name", "player_name", "player"),
+                _extract_first_str(
+                    data if isinstance(data, dict) else {},
+                    ("PlayerNickname", "nickname", "name", "player_name"),
+                    "Player",
+                ),
             )
             resp_uid = _extract_first_str(
                 details,
@@ -680,12 +678,20 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DE
             first_before = _extract_first_str(
                 details,
                 ("LikesbeforeCommand", "before", "likes_before", "before_likes", "initial_likes"),
-                _extract_first_str(data if isinstance(data, dict) else {}, ("LikesbeforeCommand", "before", "likes_before"), "N/A"),
+                _extract_first_str(
+                    data if isinstance(data, dict) else {},
+                    ("LikesbeforeCommand", "before", "likes_before"),
+                    "N/A",
+                ),
             )
             last_after = _extract_first_str(
                 details,
                 ("LikesafterCommand", "after", "likes_after", "after_likes", "final_likes", "current_likes"),
-                _extract_first_str(data if isinstance(data, dict) else {}, ("LikesafterCommand", "after", "likes_after"), "N/A"),
+                _extract_first_str(
+                    data if isinstance(data, dict) else {},
+                    ("LikesafterCommand", "after", "likes_after"),
+                    "N/A",
+                ),
             )
 
             combined_text = (raw + " " + _collect_all_strings(raw_first)).lower()
@@ -710,6 +716,18 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DE
 
             if isinstance(data, dict) and data.get("success") is False:
                 last_error = str(data.get("error") or data.get("message") or f"HTTP {http_status}")
+                return {
+                    "total_added": 0,
+                    "first_before": first_before,
+                    "last_after": last_after,
+                    "nickname": nickname,
+                    "uid": resp_uid,
+                    "error": last_error,
+                    "raw_first": raw_first,
+                }
+
+            if isinstance(data, dict) and str(data.get("status", "")).lower() in ("error", "failed", "fail"):
+                last_error = str(data.get("message") or data.get("error") or f"HTTP {http_status}")
                 return {
                     "total_added": 0,
                     "first_before": first_before,
@@ -963,7 +981,9 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode="HTML",
             )
 
-        api_task = asyncio.create_task(send_likes_batch(uid, amount, FFLIKE_DEFAULT_REGION))
+        api_task = asyncio.create_task(
+            send_likes_batch(uid, amount, FIRST_SHOP_DEFAULT_SERVER)
+        )
         await run_kinematic_animation(progress, uid, amount, vip_flag, has_gif, api_task=api_task)
         res = await api_task
 
@@ -1201,30 +1221,27 @@ async def checkid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode="HTML",
     )
 
-    track_url = FFLIKE_TRACK_API_TEMPLATE.format(api_key=FFLIKE_API_KEY, key=FFLIKE_API_KEY, uid=uid)
     fallback_url = f"{BASE_API_URL}/check-id?api_key={LIKES_API_KEY}&uid={uid}"
     timeout = aiohttp.ClientTimeout(total=10)
     try:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            data = {}
-            status_code = 200
-            raw = ""
-            if FFLIKE_API_KEY:
-                async with session.get(track_url) as resp:
+        data = {}
+        status_code = 200
+        if LIKES_API_KEY:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(fallback_url) as resp:
                     raw = await resp.text()
                     status_code = resp.status
                     try:
                         data = json.loads(raw) if raw else {}
                     except Exception:
                         data = {"raw_text": raw}
-            if (status_code != 200 or not isinstance(data, dict) or data.get("success") is False) and LIKES_API_KEY:
-                async with session.get(fallback_url) as resp2:
-                    raw2 = await resp2.text()
-                    status_code = resp2.status
-                    try:
-                        data = json.loads(raw2) if raw2 else {}
-                    except Exception:
-                        data = {"raw_text": raw2}
+        else:
+            await wait_msg.edit_text(
+                f"ℹ️ <b>МАЪЛУМОТИ UID:</b> <code>{uid}</code>\n"
+                f"🌍 <b>Сервери лайк:</b> <code>{escape_html(FIRST_SHOP_DEFAULT_SERVER)}</code>",
+                parse_mode="HTML",
+            )
+            return
 
         if status_code != 200 or not isinstance(data, dict) or data.get("success") is False:
             err_msg = escape_html(data.get("error") or data.get("message") or f"HTTP {status_code}")
@@ -1252,7 +1269,7 @@ async def checkid_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             or "N/A"
         )
         level = find_level_recursive(data) or "N/A"
-        region = escape_html(details.get("region") or details.get("server") or FFLIKE_DEFAULT_REGION)
+        region = escape_html(details.get("region") or details.get("server") or FIRST_SHOP_DEFAULT_SERVER)
 
         eligible_raw = details.get("eligible200") if "eligible200" in details else details.get("canLike200")
         if eligible_raw is True:
@@ -1308,20 +1325,17 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def remain_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
-    details_url = FFLIKE_DETAILS_API_TEMPLATE.format(api_key=FFLIKE_API_KEY, key=FFLIKE_API_KEY)
     timeout = aiohttp.ClientTimeout(total=10)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        if FFLIKE_API_KEY:
-            async with session.get(details_url) as resp:
-                raw = await resp.text()
-            await update.message.reply_text(f"📊 **БАЛАНС / DETAILS (`{FFLIKE_API_KEY}`):**\n`{raw[:3500]}`", parse_mode="Markdown")
-            return
         if LIKES_API_KEY:
             async with session.get(f"{BASE_API_URL}/status?api_key={LIKES_API_KEY}") as resp:
                 raw = await resp.text()
             await update.message.reply_text(f"📊 **БАЛАНС:**\n`{raw[:3500]}`", parse_mode="Markdown")
             return
-    await update.message.reply_text("❌ Калиди API танзим нашудааст.", parse_mode="Markdown")
+    await update.message.reply_text(
+        f"ℹ️ Сервери фаъол: `{FIRST_SHOP_BASE_URL}` (сервер: `{FIRST_SHOP_DEFAULT_SERVER}`)",
+        parse_mode="Markdown",
+    )
 
 
 async def reset_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
