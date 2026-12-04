@@ -29,7 +29,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
-# Танзимоти API-и нав (api.freefirelike.com бо калиди 0U3BYH)
+# Танзимоти Сервери 1 (api.freefirelike.com бо калиди 0U3BYH)
 FFLIKE_API_KEY = os.getenv("FFLIKE_API_KEY", os.getenv("GHOST_USER_KEY", "0U3BYH"))
 FFLIKE_BASE_URL = os.getenv("FFLIKE_BASE_URL", "https://api.freefirelike.com")
 FFLIKE_LIKE_API_TEMPLATE = os.getenv(
@@ -50,6 +50,11 @@ FFLIKE_STATES_API_TEMPLATE = os.getenv(
 )
 FFLIKE_DEFAULT_REGION = os.getenv("FFLIKE_DEFAULT_REGION", os.getenv("GHOST_DEFAULT_REGION", "RU"))
 
+# Танзимоти Сервери 2 (fallback бо лимити 10 дархост)
+SERVER2_API_URL = os.getenv("SERVER2_API_URL", "https://firstsmmpanel.shop/ffapi/like")
+SERVER2_API_KEY = os.getenv("SERVER2_API_KEY", "FSB955196CE5F51F80")
+SERVER2_MAX_REQUESTS = int(os.getenv("SERVER2_MAX_REQUESTS", "10"))
+
 # Суроғаи эҳтиётӣ (агар барои check-id / status лозим шавад)
 LIKES_API_KEY = os.getenv("API_KEY", "")
 BASE_API_URL = os.getenv("BASE_API_URL", "https://fflikes.ucbot.net")
@@ -69,6 +74,7 @@ db_cache = {
     "vips": {},
     "like_gif_id": "",
     "daily_stats": {},
+    "server2_usage": {"count": 0},
 }
 ptb_application = None
 
@@ -131,6 +137,26 @@ def cleanup_expired_state(now: float):
             vips.pop(uid, None)
     db_cache["vips"] = vips
 
+    s2 = db_cache.get("server2_usage")
+    if not isinstance(s2, dict):
+        db_cache["server2_usage"] = {"count": 0}
+    else:
+        db_cache["server2_usage"]["count"] = max(0, int(s2.get("count", 0) or 0))
+
+
+def get_server2_used_count() -> int:
+    s2 = db_cache.get("server2_usage")
+    if isinstance(s2, dict):
+        return max(0, int(s2.get("count", 0) or 0))
+    return 0
+
+
+def increment_server2_used_count() -> int:
+    s2 = db_cache.setdefault("server2_usage", {"count": 0})
+    new_val = max(0, int(s2.get("count", 0) or 0)) + 1
+    s2["count"] = new_val
+    return new_val
+
 
 async def load_state():
     global db_cache
@@ -148,6 +174,11 @@ async def load_state():
                         db_cache["vips"] = fb_data.get("vips", {}) or {}
                         db_cache["like_gif_id"] = fb_data.get("like_gif_id", "") or ""
                         db_cache["daily_stats"] = fb_data.get("daily_stats", {}) or {}
+                        s2_fb = fb_data.get("server2_usage")
+                        if isinstance(s2_fb, dict):
+                            db_cache["server2_usage"] = {"count": max(0, int(s2_fb.get("count", 0) or 0))}
+                        else:
+                            db_cache["server2_usage"] = {"count": 0}
     except Exception as e:
         logging.error(f"Load state error: {e}")
     cleanup_expired_state(time.time())
@@ -166,7 +197,7 @@ async def save_state():
         logging.error(f"Save state error: {e}")
 
 
-def record_daily_stat(likes_added: int, is_admin: bool, is_vip: bool):
+def record_daily_stat(likes_added: int, is_admin: bool, is_vip: bool, server_num: int = 1):
     day_key = get_today_key()
     stats = db_cache.setdefault("daily_stats", {})
     day_entry = stats.setdefault(
@@ -177,10 +208,16 @@ def record_daily_stat(likes_added: int, is_admin: bool, is_vip: bool):
             "admin_requests": 0,
             "vip_requests": 0,
             "regular_requests": 0,
+            "server1_requests": 0,
+            "server2_requests": 0,
         },
     )
     day_entry["requests"] = int(day_entry.get("requests", 0)) + 1
     day_entry["likes_sent"] = int(day_entry.get("likes_sent", 0)) + int(likes_added)
+    if server_num == 2:
+        day_entry["server2_requests"] = int(day_entry.get("server2_requests", 0)) + 1
+    else:
+        day_entry["server1_requests"] = int(day_entry.get("server1_requests", 0)) + 1
     if is_admin:
         day_entry["admin_requests"] = int(day_entry.get("admin_requests", 0)) + 1
     elif is_vip:
@@ -594,150 +631,145 @@ def _collect_all_strings(obj) -> str:
     return " ".join(parts)
 
 
-async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DEFAULT_REGION) -> dict:
+def _is_server_limit_or_exhausted(http_status: int, raw: str, data: dict, err_text: str) -> bool:
+    if http_status in (402, 429, 502, 503, 504):
+        return True
+    combined = f"{raw} {err_text} {_collect_all_strings(data)}".lower()
+    limit_markers = (
+        "limit",
+        "quota",
+        "exceed",
+        "exhaust",
+        "insufficient",
+        "no balance",
+        "balance",
+        "credit",
+        "package",
+        "429",
+        "503",
+        "лимит",
+        "тамом",
+    )
+    return any(m in combined for m in limit_markers)
+
+
+def _parse_api_response(uid: str, target_amount: int, http_status: int, raw: str, data) -> dict:
     nickname = "Player"
     resp_uid = uid
     first_before = "N/A"
     last_after = "N/A"
     total_added = 0
     last_error = ""
-    raw_first = {}
+    raw_first = data if isinstance(data, dict) else {"raw": str(data)}
 
-    if not FFLIKE_API_KEY:
+    if http_status == 429:
         return {
             "total_added": 0,
-            "first_before": "N/A",
-            "last_after": "N/A",
+            "first_before": first_before,
+            "last_after": last_after,
             "nickname": nickname,
             "uid": resp_uid,
-            "error": "FFLIKE_API_KEY танзим нашудааст",
-            "raw_first": {},
+            "error": "Лимити дархостҳои API пур шудааст (429)",
+            "raw_first": raw_first,
+            "limit_exhausted": True,
+        }
+    if http_status == 503:
+        return {
+            "total_added": 0,
+            "first_before": first_before,
+            "last_after": last_after,
+            "nickname": nickname,
+            "uid": resp_uid,
+            "error": "Захираи имрӯзаи сервер тамом шудааст ё муваққатан дастнорас аст (503)",
+            "raw_first": raw_first,
+            "limit_exhausted": True,
         }
 
-    clean_region = (region or FFLIKE_DEFAULT_REGION).strip().upper()
-    url = FFLIKE_LIKE_API_TEMPLATE.format(
-        api_key=FFLIKE_API_KEY,
-        key=FFLIKE_API_KEY,
-        uid=uid,
-        region=clean_region,
+    details = (
+        data.get("data", {})
+        if isinstance(data, dict) and isinstance(data.get("data"), dict)
+        else (data if isinstance(data, dict) else {})
     )
 
-    async with aiohttp.ClientSession() as session:
-        try:
-            async with session.get(url, timeout=120) as resp:
-                raw = await resp.text()
-                http_status = resp.status
+    nickname = _extract_first_str(
+        details,
+        ("PlayerNickname", "nickname", "name", "player_name"),
+        _extract_first_str(data if isinstance(data, dict) else {}, ("PlayerNickname", "nickname", "name"), "Player"),
+    )
+    resp_uid = _extract_first_str(
+        details,
+        ("UID", "uid", "player_id"),
+        _extract_first_str(data if isinstance(data, dict) else {}, ("UID", "uid"), uid),
+    )
+    first_before = _extract_first_str(
+        details,
+        ("LikesbeforeCommand", "before", "likes_before", "before_likes", "initial_likes"),
+        _extract_first_str(data if isinstance(data, dict) else {}, ("LikesbeforeCommand", "before", "likes_before"), "N/A"),
+    )
+    last_after = _extract_first_str(
+        details,
+        ("LikesafterCommand", "after", "likes_after", "after_likes", "final_likes", "current_likes"),
+        _extract_first_str(data if isinstance(data, dict) else {}, ("LikesafterCommand", "after", "likes_after"), "N/A"),
+    )
 
-            if http_status == 429:
-                return {
-                    "total_added": 0,
-                    "first_before": first_before,
-                    "last_after": last_after,
-                    "nickname": nickname,
-                    "uid": resp_uid,
-                    "error": "Лимити дархостҳои API пур шудааст (429)",
-                    "raw_first": {},
-                }
-            if http_status == 503:
-                return {
-                    "total_added": 0,
-                    "first_before": first_before,
-                    "last_after": last_after,
-                    "nickname": nickname,
-                    "uid": resp_uid,
-                    "error": "Захираи имрӯзаи сервер тамом шудааст ё муваққатан дастнорас аст (503)",
-                    "raw_first": {},
-                }
+    combined_text = (raw + " " + _collect_all_strings(raw_first)).lower()
+    already_liked_markers = (
+        "уже понравилось",
+        "already liked",
+        "already_liked",
+        "daily limit",
+        "max likes",
+        "limit reached",
+    )
+    if any(marker in combined_text for marker in already_liked_markers):
+        return {
+            "total_added": 0,
+            "first_before": first_before,
+            "last_after": last_after,
+            "nickname": nickname,
+            "uid": resp_uid,
+            "error": "Ин UID аллакай лайк гирифтааст (лимити рӯзона пур аст)",
+            "raw_first": raw_first,
+            "limit_exhausted": False,
+        }
 
-            try:
-                data = json.loads(raw) if raw else {}
-            except Exception:
-                data = {"raw_text": raw}
+    if isinstance(data, dict) and data.get("success") is False:
+        last_error = str(data.get("error") or data.get("message") or f"HTTP {http_status}")
+        return {
+            "total_added": 0,
+            "first_before": first_before,
+            "last_after": last_after,
+            "nickname": nickname,
+            "uid": resp_uid,
+            "error": last_error,
+            "raw_first": raw_first,
+            "limit_exhausted": _is_server_limit_or_exhausted(http_status, raw, raw_first, last_error),
+        }
 
-            raw_first = data if isinstance(data, dict) else {"raw": str(data)}
-            details = data.get("data", {}) if isinstance(data, dict) and isinstance(data.get("data"), dict) else (data if isinstance(data, dict) else {})
+    added_str = _extract_first_str(
+        details,
+        ("LikesGivenByAPI", "likes_added", "added", "given_likes", "count"),
+        _extract_first_str(data if isinstance(data, dict) else {}, ("LikesGivenByAPI", "likes_added", "added"), ""),
+    )
 
-            nickname = _extract_first_str(
-                details,
-                ("PlayerNickname", "nickname", "name", "player_name"),
-                _extract_first_str(data if isinstance(data, dict) else {}, ("PlayerNickname", "nickname", "name"), "Player"),
-            )
-            resp_uid = _extract_first_str(
-                details,
-                ("UID", "uid", "player_id"),
-                _extract_first_str(data if isinstance(data, dict) else {}, ("UID", "uid"), uid),
-            )
-            first_before = _extract_first_str(
-                details,
-                ("LikesbeforeCommand", "before", "likes_before", "before_likes", "initial_likes"),
-                _extract_first_str(data if isinstance(data, dict) else {}, ("LikesbeforeCommand", "before", "likes_before"), "N/A"),
-            )
-            last_after = _extract_first_str(
-                details,
-                ("LikesafterCommand", "after", "likes_after", "after_likes", "final_likes", "current_likes"),
-                _extract_first_str(data if isinstance(data, dict) else {}, ("LikesafterCommand", "after", "likes_after"), "N/A"),
-            )
+    if added_str.isdigit():
+        total_added = int(added_str)
+    elif first_before.isdigit() and last_after.isdigit():
+        diff = int(last_after) - int(first_before)
+        total_added = diff if diff > 0 else 0
+    else:
+        positive_markers = ("success", "sent", "ok", "completed", "done", "успешно", "отправлено")
+        if any(m in combined_text for m in positive_markers) and "error" not in combined_text and "fail" not in combined_text:
+            total_added = int(target_amount)
+        else:
+            total_added = 0
+            if not last_error:
+                last_error = "Сервер миқдори лайкҳои замшударо тасдиқ накард ё аллакай иҷро шудааст"
 
-            combined_text = (raw + " " + _collect_all_strings(raw_first)).lower()
-            already_liked_markers = (
-                "уже понравилось",
-                "already liked",
-                "already_liked",
-                "daily limit",
-                "max likes",
-                "limit reached",
-            )
-            if any(marker in combined_text for marker in already_liked_markers):
-                return {
-                    "total_added": 0,
-                    "first_before": first_before,
-                    "last_after": last_after,
-                    "nickname": nickname,
-                    "uid": resp_uid,
-                    "error": "Ин UID аллакай лайк гирифтааст (лимити рӯзона пур аст)",
-                    "raw_first": raw_first,
-                }
-
-            if isinstance(data, dict) and data.get("success") is False:
-                last_error = str(data.get("error") or data.get("message") or f"HTTP {http_status}")
-                return {
-                    "total_added": 0,
-                    "first_before": first_before,
-                    "last_after": last_after,
-                    "nickname": nickname,
-                    "uid": resp_uid,
-                    "error": last_error,
-                    "raw_first": raw_first,
-                }
-
-            added_str = _extract_first_str(
-                details,
-                ("LikesGivenByAPI", "likes_added", "added", "given_likes", "count"),
-                _extract_first_str(data if isinstance(data, dict) else {}, ("LikesGivenByAPI", "likes_added", "added"), ""),
-            )
-
-            if added_str.isdigit():
-                total_added = int(added_str)
-            elif first_before.isdigit() and last_after.isdigit():
-                diff = int(last_after) - int(first_before)
-                total_added = diff if diff > 0 else 0
-            else:
-                # Агар API паёми мусбат баргардонад (масалан status: success/ok ё sent), миқдори дархостшударо ҳисоб мекунем
-                positive_markers = ("success", "sent", "ok", "completed", "done", "успешно", "отправлено")
-                if any(m in combined_text for m in positive_markers) and "error" not in combined_text and "fail" not in combined_text:
-                    total_added = int(target_amount)
-                else:
-                    total_added = 0
-                    if not last_error:
-                        last_error = "Сервер миқдори лайкҳои замшударо тасдиқ накард ё аллакай иҷро шудааст"
-
-            if total_added <= 0 and first_before.isdigit() and last_after.isdigit() and int(last_after) <= int(first_before):
-                total_added = 0
-                if not last_error:
-                    last_error = "Ин UID аллакай лайк гирифтааст (лимити рӯзона пур аст)"
-
-        except Exception as e:
-            last_error = str(e)
+    if total_added <= 0 and first_before.isdigit() and last_after.isdigit() and int(last_after) <= int(first_before):
+        total_added = 0
+        if not last_error:
+            last_error = "Ин UID аллакай лайк гирифтааст (лимити рӯзона пур аст)"
 
     return {
         "total_added": total_added,
@@ -747,7 +779,166 @@ async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DE
         "uid": resp_uid,
         "error": last_error,
         "raw_first": raw_first,
+        "limit_exhausted": _is_server_limit_or_exhausted(http_status, raw, raw_first, last_error) if total_added <= 0 else False,
     }
+
+
+async def _call_server2(session: aiohttp.ClientSession, uid: str, target_amount: int, clean_region: str) -> dict:
+    used_s2 = get_server2_used_count()
+    if used_s2 >= SERVER2_MAX_REQUESTS:
+        return {
+            "total_added": 0,
+            "first_before": "N/A",
+            "last_after": "N/A",
+            "nickname": "Player",
+            "uid": uid,
+            "error": f"Лимити Сервери 2 ({SERVER2_MAX_REQUESTS} дархост) пур шудааст",
+            "raw_first": {},
+            "server_used": 2,
+            "limit_exhausted": True,
+        }
+
+    if not SERVER2_API_URL or not SERVER2_API_KEY:
+        return {
+            "total_added": 0,
+            "first_before": "N/A",
+            "last_after": "N/A",
+            "nickname": "Player",
+            "uid": uid,
+            "error": "SERVER2_API_URL ё SERVER2_API_KEY танзим нашудааст",
+            "raw_first": {},
+            "server_used": 2,
+            "limit_exhausted": False,
+        }
+
+    params = {
+        "key": SERVER2_API_KEY,
+        "api_key": SERVER2_API_KEY,
+        "uid": uid,
+        "region": clean_region,
+        "server": clean_region,
+    }
+
+    try:
+        async with session.get(SERVER2_API_URL, params=params, timeout=120) as resp:
+            raw = await resp.text()
+            http_status = resp.status
+        try:
+            data = json.loads(raw) if raw else {}
+        except Exception:
+            data = {"raw_text": raw}
+
+        parsed = _parse_api_response(uid, target_amount, http_status, raw, data)
+        parsed["server_used"] = 2
+        if parsed["total_added"] > 0:
+            increment_server2_used_count()
+        return parsed
+    except Exception as e:
+        return {
+            "total_added": 0,
+            "first_before": "N/A",
+            "last_after": "N/A",
+            "nickname": "Player",
+            "uid": uid,
+            "error": str(e),
+            "raw_first": {},
+            "server_used": 2,
+            "limit_exhausted": False,
+        }
+
+
+async def send_likes_batch(uid: str, target_amount: int, region: str = FFLIKE_DEFAULT_REGION) -> dict:
+    clean_region = (region or FFLIKE_DEFAULT_REGION).strip().upper()
+    s1_result = {
+        "total_added": 0,
+        "first_before": "N/A",
+        "last_after": "N/A",
+        "nickname": "Player",
+        "uid": uid,
+        "error": "",
+        "raw_first": {},
+        "server_used": 1,
+        "limit_exhausted": False,
+    }
+
+    async with aiohttp.ClientSession() as session:
+        if FFLIKE_API_KEY:
+            url = FFLIKE_LIKE_API_TEMPLATE.format(
+                api_key=FFLIKE_API_KEY,
+                key=FFLIKE_API_KEY,
+                uid=uid,
+                region=clean_region,
+            )
+            try:
+                async with session.get(url, timeout=120) as resp:
+                    raw = await resp.text()
+                    http_status = resp.status
+                try:
+                    data = json.loads(raw) if raw else {}
+                except Exception:
+                    data = {"raw_text": raw}
+                s1_result = _parse_api_response(uid, target_amount, http_status, raw, data)
+                s1_result["server_used"] = 1
+                if s1_result["total_added"] > 0:
+                    return s1_result
+            except Exception as e:
+                s1_result["error"] = str(e)
+                s1_result["limit_exhausted"] = True
+        else:
+            s1_result["error"] = "FFLIKE_API_KEY танзим нашудааст"
+            s1_result["limit_exhausted"] = True
+
+        # Агар Сервери 1 лимит диҳад ё хатогии лимит/сервер баргардонад — ба Сервери 2 мегузарем
+        if s1_result.get("limit_exhausted"):
+            s2_result = await _call_server2(session, uid, target_amount, clean_region)
+            if s2_result["total_added"] > 0:
+                return s2_result
+            if s2_result.get("error"):
+                s1_result["error"] = s2_result["error"]
+                if s2_result.get("nickname") and s2_result["nickname"] != "Player":
+                    s1_result["nickname"] = s2_result["nickname"]
+
+        return s1_result
+
+
+async def send_admin_server_alert(
+    context: ContextTypes.DEFAULT_TYPE,
+    uid: str,
+    nickname: str,
+    likes_given: int,
+    server_used: int,
+    s1_error: str = "",
+):
+    s2_used = get_server2_used_count()
+    s2_left = max(0, SERVER2_MAX_REQUESTS - s2_used)
+
+    if server_used == 1:
+        s1_status = "Фаъол (лайк зад)"
+        s2_status = f"Дар интизорӣ ({s2_used}/{SERVER2_MAX_REQUESTS} истифода шудааст, боқӣ: {s2_left})"
+    else:
+        reason_txt = escape_html(s1_error or "Лимит / мушкили Сервер 1")
+        s1_status = f"Лимит дод ё дастнорас шуд ({reason_txt})"
+        s2_status = f"Фаъол шуд! Истифодашуда: {s2_used}/{SERVER2_MAX_REQUESTS} (боқӣ: {s2_left})"
+
+    alert_msg = (
+        f"🔔 <b>ҲИСОБОТИ ФАВРИИ СЕРВЕРҲО</b>\n"
+        f"━━━━━━━━━━━━━━━\n"
+        f"🎮 <b>Бозингар:</b> <code>{escape_html(nickname)}</code>\n"
+        f"🆔 <b>UID:</b> <code>{escape_html(uid)}</code>\n"
+        f"❤️‍🔥 <b>Лайк:</b> <code>+{likes_given}</code> (аз <b>Сервер {server_used}</b>)\n"
+        f"🖥 <b>Сервер 1:</b> {s1_status}\n"
+        f"🛡 <b>Сервер 2:</b> {s2_status}"
+    )
+
+    for admin_id in ADMIN_IDS:
+        try:
+            await context.bot.send_message(
+                chat_id=admin_id,
+                text=alert_msg,
+                parse_mode="HTML",
+            )
+        except Exception as e:
+            logging.error(f"Admin server alert error: {e}")
 
 
 async def run_kinematic_animation(progress_msg, uid: str, amount: int, vip_flag: bool = False, has_gif: bool = False, api_task=None):
@@ -1036,6 +1227,8 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         likes_sent_successfully = True
         completed_now = time.time()
         likes_given = res["total_added"]
+        server_used = int(res.get("server_used") or 1)
+        s1_err_str = str(res.get("error") or "") if server_used == 2 else ""
 
         if not admin_flag and not vip_flag:
             memory_uids[uid] = {
@@ -1049,7 +1242,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     item["time"] = completed_now
             db_cache["user_history"] = user_history
 
-        record_daily_stat(likes_given, admin_flag, vip_flag)
+        record_daily_stat(likes_given, admin_flag, vip_flag, server_num=server_used)
         await save_state()
 
         player_level = find_level_recursive(res["raw_first"]) or await fetch_player_level(uid)
@@ -1057,6 +1250,16 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         after_likes = str(res["last_after"])
         raw_nickname = str(res["nickname"])
         final_uid = str(res["uid"] or uid)
+
+        # Паёми фаврӣ ба админ дар бот пас аз задани лайк
+        await send_admin_server_alert(
+            context=context,
+            uid=final_uid,
+            nickname=raw_nickname,
+            likes_given=likes_given,
+            server_used=server_used,
+            s1_error=s1_err_str,
+        )
 
         level_line = (
             f"🏅 <b>Уровень:</b> <code>LVL {escape_html(player_level)}</code>\n"
@@ -1095,10 +1298,13 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"🔓 <b>Следующий лайк:</b> <code>{unlock_str}</code>"
             )
 
+        server_line = f"🖥 <b>Сервер:</b> <code>Server {server_used}</code>\n" if server_used == 2 else ""
+
         caption_html = (
             f"⚡️ <b>PARNETKA LIKES • BOOSTED</b> ⚡️\n"
             f"🎮 <b>Игрок:</b> <code>{escape_html(raw_nickname)}</code>\n"
             f"{level_line}"
+            f"{server_line}"
             f"🆔 <b>UID:</b> <code>{escape_html(final_uid)}</code>\n"
             f"{likes_line}"
             f"{status_line}"
@@ -1283,6 +1489,9 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     adm_reqs = int(st.get("admin_requests", 0))
     vip_reqs = int(st.get("vip_requests", 0))
     reg_reqs = int(st.get("regular_requests", 0))
+    s1_reqs = int(st.get("server1_requests", 0))
+    s2_reqs = int(st.get("server2_requests", 0))
+    s2_used_total = get_server2_used_count()
     active_limits = len(db_cache.get("uids", {}))
     active_vips = len(db_cache.get("vips", {}))
 
@@ -1291,6 +1500,8 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
         f"📨 <b>Дархостҳои муваффақ:</b> <code>{reqs}</code>\n"
         f"❤️‍🔥 <b>Лайкҳои фиристодашуда:</b> <code>+{likes_sent}</code>\n"
+        f"🖥 <b>Сервер 1:</b> <code>{s1_reqs}</code> | <b>Сервер 2 (имрӯз):</b> <code>{s2_reqs}</code>\n"
+        f"🛡 <b>Лимити Сервер 2:</b> <code>{s2_used_total}/{SERVER2_MAX_REQUESTS}</code>\n"
         f"👑 <b>Аз админ:</b> <code>{adm_reqs}</code> | 💎 <b>VIP:</b> <code>{vip_reqs}</code> | 👤 <b>Оддӣ:</b> <code>{reg_reqs}</code>\n"
         f"🔒 <b>UID-ҳои дар лимити 24ч:</b> <code>{active_limits}</code>\n"
         f"⭐️ <b>VIP-ҳои фаъол:</b> <code>{active_vips}</code>"
@@ -1302,18 +1513,20 @@ async def remain_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin_user(update.effective_user):
         return
     details_url = FFLIKE_DETAILS_API_TEMPLATE.format(api_key=FFLIKE_API_KEY, key=FFLIKE_API_KEY)
+    s2_used_total = get_server2_used_count()
+    s2_info = f"\n🛡 **Сервер 2:** `{s2_used_total}/{SERVER2_MAX_REQUESTS}` (`{SERVER2_API_URL}`)"
     async with aiohttp.ClientSession() as session:
         if FFLIKE_API_KEY:
             async with session.get(details_url, timeout=10) as resp:
                 raw = await resp.text()
-            await update.message.reply_text(f"📊 **БАЛАНС / DETAILS (`{FFLIKE_API_KEY}`):**\n`{raw[:3500]}`", parse_mode="Markdown")
+            await update.message.reply_text(f"📊 **БАЛАНС / DETAILS (`{FFLIKE_API_KEY}`):**\n`{raw[:3200]}`{s2_info}", parse_mode="Markdown")
             return
         if LIKES_API_KEY:
             async with session.get(f"{BASE_API_URL}/status?api_key={LIKES_API_KEY}", timeout=10) as resp:
                 raw = await resp.text()
-            await update.message.reply_text(f"📊 **БАЛАНС:**\n`{raw[:3500]}`", parse_mode="Markdown")
+            await update.message.reply_text(f"📊 **БАЛАНС:**\n`{raw[:3200]}`{s2_info}", parse_mode="Markdown")
             return
-    await update.message.reply_text("❌ Калиди API танзим нашудааст.", parse_mode="Markdown")
+    await update.message.reply_text(f"❌ Калиди API танзим нашудааст.{s2_info}", parse_mode="Markdown")
 
 
 async def reset_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
