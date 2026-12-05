@@ -25,23 +25,26 @@ logging.basicConfig(
     level=logging.INFO,
 )
 
-# Танзимоти бот ва серверҳои API
-BOT_TOKEN = os.getenv("BOT_TOKEN", "9160352065:AAFqB00IG11uAXfYt_5sVM5_4NbHXaGlc60").strip()
+# Танзимоти асосӣ: танҳо FIREBASE_DB_URL аз Environment Variables гирифта мешавад
 FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "").strip()
-WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 
-# Сервери нав: https://api.freefirelike.com/like?key=YOUR_KEY&uid=TARGET_UID
-NEW_API_URL = os.getenv("NEW_API_URL", "https://api.freefirelike.com/like").strip()
-NEW_API_KEY = os.getenv("NEW_API_KEY", "0U3BYH").strip()
-NEW_API_SERVER_NAME = os.getenv("NEW_API_SERVER_NAME", "ru").strip()
-NEW_API_MAX_REQUESTS = int(os.getenv("NEW_API_MAX_REQUESTS", "10"))
+# Ҳамаи танзимоти дигар мустақим дар дохили код сабт шудаанд
+BOT_TOKEN = "9160352065:AAFqB00IG11uAXfYt_5sVM5_4NbHXaGlc60"
+WEBHOOK_SECRET = "any_secret_string_123"
 
-# Калидҳои эҳтиётӣ (агар барои check-id / status лозим шавад)
-LIKES_API_KEY = os.getenv("API_KEY", NEW_API_KEY).strip()
-BASE_API_URL = os.getenv("BASE_API_URL", "https://api.freefirelike.com").strip()
-
+# Танзимоти асосии дастрасӣ ва лимит дар дохили код
+NEW_API_MAX_REQUESTS = 10
 ADMIN_IDS = [6410886684]
 ALLOWED_GROUPS = [-1004356261091]
+
+# Сервери нав: https://api.freefirelike.com/like?key=YOUR_KEY&uid=TARGET_UID
+NEW_API_URL = "https://api.freefirelike.com/like"
+NEW_API_KEY = "0U3BYH"
+NEW_API_SERVER_NAME = "ru"
+
+# Калидҳои эҳтиётӣ (агар барои check-id / status лозим шавад)
+LIKES_API_KEY = NEW_API_KEY
+BASE_API_URL = "https://api.freefirelike.com"
 
 COOLDOWN_TIME = 86400  # 24 соат
 DEFAULT_LIKES_AMOUNT = 100  # Барои корбарони оддӣ 100 лайк
