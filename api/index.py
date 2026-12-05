@@ -1262,6 +1262,15 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 or "тасдиқ накард" in err_raw.lower()
             )
             now_err = time.time()
+            existing_entry = memory_uids.get(uid)
+            existing_ts = None
+            if isinstance(existing_entry, dict) and existing_entry.get("time") is not None:
+                try:
+                    existing_ts = float(existing_entry["time"])
+                except Exception:
+                    existing_ts = None
+            elif isinstance(existing_entry, (int, float)):
+                existing_ts = float(existing_entry)
 
             if not admin_flag and not vip_flag:
                 user_history[tg_user_id] = [
@@ -1271,23 +1280,26 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db_cache["user_history"] = user_history
 
             if is_already_liked_err:
+                effective_ts = existing_ts if (existing_ts is not None and (now_err - existing_ts) < COOLDOWN_TIME) else now_err
                 memory_uids[uid] = {
-                    "time": now_err,
+                    "time": effective_ts,
                     "user_id": tg_user_id,
                     "name": tg_full_name,
                     "server_blocked": True,
                 }
                 db_cache["uids"] = memory_uids
-            elif not admin_flag and not vip_flag:
-                memory_uids.pop(uid, None)
-                db_cache["uids"] = memory_uids
+            else:
+                effective_ts = now_err
+                if not admin_flag and not vip_flag:
+                    memory_uids.pop(uid, None)
+                    db_cache["uids"] = memory_uids
 
             await save_state()
 
             err_reason = escape_html(err_raw or "Ин UID аллакай лайк гирифтааст")
             resp_nick = escape_html(res.get("nickname") or "Player")
-            unlock_ts = now_err + COOLDOWN_TIME
-            rem_hms = format_hms(COOLDOWN_TIME)
+            unlock_ts = effective_ts + COOLDOWN_TIME
+            rem_hms = format_hms(max(0.0, unlock_ts - now_err))
             unlock_str = format_unlock_clock(unlock_ts)
             err_text = (
                 "⚠️ <b>ИН UID АЛЛАКАЙ ЛАЙК ГИРИФТААСТ!</b>\n"
