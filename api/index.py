@@ -25,20 +25,20 @@ logging.basicConfig(
     level=logging.INFO,
 )
 
-# Дар сервер BOT_TOKEN, FIREBASE_DB_URL ва WEBHOOK_SECRET-ро насб кунед
-BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "")
-WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
+# Танзимоти бот ва серверҳои API
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9160352065:AAFqB00IG11uAXfYt_5sVM5_4NbHXaGlc60").strip()
+FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "").strip()
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 
-# Танзимоти сервери нав (firstsmmpanel.shop бо калиди FSB955196CE5F51F80)
-NEW_API_URL = os.getenv("NEW_API_URL", os.getenv("SERVER2_API_URL", "https://firstsmmpanel.shop/ffapi/like")).strip()
-NEW_API_KEY = os.getenv("NEW_API_KEY", os.getenv("SERVER2_API_KEY", "FSB955196CE5F51F80")).strip()
-NEW_API_SERVER_NAME = os.getenv("NEW_API_SERVER_NAME", "bd").strip()
-NEW_API_MAX_REQUESTS = int(os.getenv("NEW_API_MAX_REQUESTS", os.getenv("SERVER2_MAX_REQUESTS", "10")))
+# Сервери нав: https://api.freefirelike.com/like?key=YOUR_KEY&uid=TARGET_UID
+NEW_API_URL = os.getenv("NEW_API_URL", "https://api.freefirelike.com/like").strip()
+NEW_API_KEY = os.getenv("NEW_API_KEY", "0U3BYH").strip()
+NEW_API_SERVER_NAME = os.getenv("NEW_API_SERVER_NAME", "ru").strip()
+NEW_API_MAX_REQUESTS = int(os.getenv("NEW_API_MAX_REQUESTS", "10"))
 
 # Калидҳои эҳтиётӣ (агар барои check-id / status лозим шавад)
-LIKES_API_KEY = os.getenv("API_KEY", "")
-BASE_API_URL = os.getenv("BASE_API_URL", "https://fflikes.ucbot.net")
+LIKES_API_KEY = os.getenv("API_KEY", NEW_API_KEY).strip()
+BASE_API_URL = os.getenv("BASE_API_URL", "https://api.freefirelike.com").strip()
 
 ADMIN_IDS = [6410886684]
 ALLOWED_GROUPS = [-1004356261091]
@@ -629,6 +629,14 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
     first_before = "N/A"
     last_after = "N/A"
     remaining_limit = "N/A"
+    daily_limit = "N/A"
+    daily_usage = "N/A"
+    daily_remaining = "N/A"
+    monthly_limit = "N/A"
+    monthly_usage = "N/A"
+    monthly_remaining = "N/A"
+    player_region = "N/A"
+    player_level = "N/A"
     total_added = 0
     last_error = ""
     raw_first = {}
@@ -639,17 +647,23 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
             "first_before": "N/A",
             "last_after": "N/A",
             "remaining_limit": "N/A",
+            "daily_limit": "N/A",
+            "daily_usage": "N/A",
+            "daily_remaining": "N/A",
+            "monthly_limit": "N/A",
+            "monthly_usage": "N/A",
+            "monthly_remaining": "N/A",
+            "player_region": "N/A",
+            "player_level": "N/A",
             "nickname": nickname,
             "uid": resp_uid,
             "error": "NEW_API_URL ё NEW_API_KEY танзим нашудааст",
             "raw_first": {},
         }
 
-    clean_server = (server_name or NEW_API_SERVER_NAME).strip().lower()
     query_str = urllib.parse.urlencode({
-        "uid": uid,
-        "server_name": clean_server,
         "key": NEW_API_KEY,
+        "uid": uid,
     })
     sep = "&" if "?" in NEW_API_URL else "?"
     url = f"{NEW_API_URL}{sep}{query_str}"
@@ -667,6 +681,14 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
                     "first_before": first_before,
                     "last_after": last_after,
                     "remaining_limit": remaining_limit,
+                    "daily_limit": daily_limit,
+                    "daily_usage": daily_usage,
+                    "daily_remaining": daily_remaining,
+                    "monthly_limit": monthly_limit,
+                    "monthly_usage": monthly_usage,
+                    "monthly_remaining": monthly_remaining,
+                    "player_region": player_region,
+                    "player_level": player_level,
                     "nickname": nickname,
                     "uid": resp_uid,
                     "error": "Лимити дархостҳои сервер пур шудааст (429)",
@@ -678,6 +700,14 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
                     "first_before": first_before,
                     "last_after": last_after,
                     "remaining_limit": remaining_limit,
+                    "daily_limit": daily_limit,
+                    "daily_usage": daily_usage,
+                    "daily_remaining": daily_remaining,
+                    "monthly_limit": monthly_limit,
+                    "monthly_usage": monthly_usage,
+                    "monthly_remaining": monthly_remaining,
+                    "player_region": player_region,
+                    "player_level": player_level,
                     "nickname": nickname,
                     "uid": resp_uid,
                     "error": "Захираи имрӯзаи сервер тамом шудааст ё муваққатан дастнорас аст (503)",
@@ -691,6 +721,8 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
 
             raw_first = data if isinstance(data, dict) else {"raw": str(data)}
             details = data.get("data", {}) if isinstance(data, dict) and isinstance(data.get("data"), dict) else (data if isinstance(data, dict) else {})
+            req_summary = data.get("request_summary", {}) if isinstance(data, dict) and isinstance(data.get("request_summary"), dict) else {}
+            personal_data = data.get("personal_data", {}) if isinstance(data, dict) and isinstance(data.get("personal_data"), dict) else {}
 
             nickname = _extract_first_str(
                 details,
@@ -698,9 +730,23 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
                 _extract_first_str(data if isinstance(data, dict) else {}, ("PlayerNickname", "nickname", "name"), "Player"),
             )
             resp_uid = _extract_first_str(
-                details,
+                personal_data,
                 ("UID", "uid", "player_id"),
-                _extract_first_str(data if isinstance(data, dict) else {}, ("UID", "uid"), uid),
+                _extract_first_str(
+                    details,
+                    ("UID", "uid", "player_id"),
+                    _extract_first_str(data if isinstance(data, dict) else {}, ("UID", "uid"), uid),
+                ),
+            )
+            player_region = _extract_first_str(
+                personal_data,
+                ("PlayerRegion", "region", "server"),
+                _extract_first_str(details, ("PlayerRegion", "region", "server"), "N/A"),
+            )
+            player_level = _extract_first_str(
+                personal_data,
+                ("PlayerLevel", "level", "accountlevel"),
+                find_level_recursive(raw_first) or "N/A",
             )
             first_before = _extract_first_str(
                 details,
@@ -712,10 +758,21 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
                 ("LikesafterCommand", "after", "likes_after", "after_likes", "final_likes", "current_likes"),
                 _extract_first_str(data if isinstance(data, dict) else {}, ("LikesafterCommand", "after", "likes_after"), "N/A"),
             )
+            daily_limit = _extract_first_str(req_summary, ("daily_limit",), "N/A")
+            daily_usage = _extract_first_str(req_summary, ("daily_usage",), "N/A")
+            daily_remaining = _extract_first_str(req_summary, ("daily_remaining",), "N/A")
+            monthly_limit = _extract_first_str(req_summary, ("monthly_limit",), "N/A")
+            monthly_usage = _extract_first_str(req_summary, ("monthly_usage",), "N/A")
+            monthly_remaining = _extract_first_str(req_summary, ("monthly_remaining",), "N/A")
+
             remaining_limit = _extract_first_str(
-                details,
-                ("remaining_limit", "remaining_today", "remaining"),
-                _extract_first_str(data if isinstance(data, dict) else {}, ("remaining_limit", "remaining_today", "remaining"), "N/A"),
+                req_summary,
+                ("daily_remaining", "remaining_limit", "remaining_today", "remaining", "monthly_remaining"),
+                _extract_first_str(
+                    details,
+                    ("daily_remaining", "remaining_limit", "remaining_today", "remaining"),
+                    _extract_first_str(data if isinstance(data, dict) else {}, ("daily_remaining", "remaining_limit", "remaining_today", "remaining"), "N/A"),
+                ),
             )
 
             combined_text = (raw + " " + _collect_all_strings(raw_first)).lower()
@@ -734,6 +791,14 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
                     "first_before": first_before,
                     "last_after": last_after,
                     "remaining_limit": remaining_limit,
+                    "daily_limit": daily_limit,
+                    "daily_usage": daily_usage,
+                    "daily_remaining": daily_remaining,
+                    "monthly_limit": monthly_limit,
+                    "monthly_usage": monthly_usage,
+                    "monthly_remaining": monthly_remaining,
+                    "player_region": player_region,
+                    "player_level": player_level,
                     "nickname": nickname,
                     "uid": resp_uid,
                     "error": "Ин UID аллакай лайк гирифтааст (лимити рӯзона пур аст)",
@@ -747,6 +812,14 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
                     "first_before": first_before,
                     "last_after": last_after,
                     "remaining_limit": remaining_limit,
+                    "daily_limit": daily_limit,
+                    "daily_usage": daily_usage,
+                    "daily_remaining": daily_remaining,
+                    "monthly_limit": monthly_limit,
+                    "monthly_usage": monthly_usage,
+                    "monthly_remaining": monthly_remaining,
+                    "player_region": player_region,
+                    "player_level": player_level,
                     "nickname": nickname,
                     "uid": resp_uid,
                     "error": last_error,
@@ -786,6 +859,14 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
         "first_before": first_before if first_before else "N/A",
         "last_after": last_after if last_after else "N/A",
         "remaining_limit": remaining_limit if remaining_limit else "N/A",
+        "daily_limit": daily_limit,
+        "daily_usage": daily_usage,
+        "daily_remaining": daily_remaining,
+        "monthly_limit": monthly_limit,
+        "monthly_usage": monthly_usage,
+        "monthly_remaining": monthly_remaining,
+        "player_region": player_region,
+        "player_level": player_level,
         "nickname": nickname,
         "uid": resp_uid,
         "error": last_error,
@@ -793,55 +874,155 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
     }
 
 
-async def notify_admins_new_server(
+def _format_api_quota_block(res: dict, usage_info: dict, likes_added: int) -> str:
+    d_used = str(res.get("daily_usage") or "N/A")
+    d_rem = str(res.get("daily_remaining") or "N/A")
+    d_lim = str(res.get("daily_limit") or "N/A")
+
+    m_used = str(res.get("monthly_usage") or "N/A")
+    m_rem = str(res.get("monthly_remaining") or "N/A")
+    m_lim = str(res.get("monthly_limit") or "N/A")
+
+    lines = []
+    if _is_valid_value(d_lim) and _is_valid_value(d_rem):
+        if likes_added > 0 and d_used.isdigit() and int(d_used) >= 1:
+            d_before = int(d_used) - 1
+            lines.append(
+                f"📅 <b>Лимити рӯзонаи API:</b> <code>{d_before}</code> ➡️ <b><code>{d_used}/{d_lim}</code></b> (боқӣ: <b><code>{d_rem}</code></b>)"
+            )
+        else:
+            lines.append(
+                f"📅 <b>Лимити рӯзонаи API:</b> <b><code>{d_used}/{d_lim}</code></b> (боқӣ: <b><code>{d_rem}</code></b>)"
+            )
+
+    if _is_valid_value(m_lim) and _is_valid_value(m_rem):
+        if likes_added > 0 and m_used.isdigit() and int(m_used) >= 1:
+            m_before = int(m_used) - 1
+            lines.append(
+                f"🗓 <b>Лимити моҳонаи API:</b> <code>{m_before}</code> ➡️ <b><code>{m_used}/{m_lim}</code></b> (боқӣ: <b><code>{m_rem}</code></b>)"
+            )
+        else:
+            lines.append(
+                f"🗓 <b>Лимити моҳонаи API:</b> <b><code>{m_used}/{m_lim}</code></b> (боқӣ: <b><code>{m_rem}</code></b>)"
+            )
+
+    bot_used_now = int(usage_info.get("success_count", 0))
+    bot_rem_now = max(0, NEW_API_MAX_REQUESTS - bot_used_now)
+    if likes_added > 0 and bot_used_now >= 1:
+        bot_used_before = bot_used_now - 1
+        lines.append(
+            f"🛡 <b>Ҳифзи бот:</b> <code>{bot_used_before}/{NEW_API_MAX_REQUESTS}</code> ➡️ <b><code>{bot_used_now}/{NEW_API_MAX_REQUESTS}</code></b> (боқӣ: <b><code>{bot_rem_now}</code></b>)"
+        )
+    else:
+        lines.append(
+            f"🛡 <b>Ҳифзи бот:</b> <b><code>{bot_used_now}/{NEW_API_MAX_REQUESTS}</code></b> (боқӣ: <b><code>{bot_rem_now}</code></b>)"
+        )
+
+    return "\n".join(lines)
+
+
+async def send_admin_like_dm(
     context: ContextTypes.DEFAULT_TYPE,
+    user,
+    chat,
     uid: str,
-    nickname: str,
-    status_text: str,
+    res: dict,
     likes_added: int,
     usage_info: dict,
-    api_remaining: str,
+    status_title: str,
+    error_reason: str = "",
+    is_vip: bool = False,
+    is_admin: bool = False,
 ):
     if not ADMIN_IDS:
         return
-    msg = (
-        f"📊 <b>ҲИСОБОТИ СЕРВЕРИ НАВ (firstsmmpanel.shop)</b>\n"
-        f"━━━━━━━━━━━\n"
-        f"🎮 <b>Бозингар:</b> <code>{escape_html(nickname)}</code>\n"
-        f"🆔 <b>UID:</b> <code>{escape_html(uid)}</code>\n"
-        f"📌 <b>Ҳолат:</b> {escape_html(status_text)}\n"
-        f"❤️ <b>Лайк задашуда:</b> <code>+{int(likes_added)}</code>\n"
-        f"🔢 <b>Лимити ҳифзшуда:</b> <code>{int(usage_info.get('success_count', 0))}/{NEW_API_MAX_REQUESTS}</code>\n"
-        f"📉 <b>Лимити боқимондаи API:</b> <code>{escape_html(api_remaining)}</code>"
+
+    now_str = get_tj_now().strftime("%H:%M:%S • %d.%m.%Y")
+    user_mention = f"<a href='tg://user?id={user.id}'>{escape_html(user.full_name or user.first_name or 'Корбар')}</a>"
+    username_part = f" (@{escape_html(user.username)})" if getattr(user, "username", None) else ""
+    chat_title = escape_html(chat.title if chat and chat.type != "private" else "Чат бо шахсият")
+
+    role_badge = "👑 АДМИН" if is_admin else ("💎 VIP" if is_vip else "👤 Корбар")
+    nickname = escape_html(str(res.get("nickname") or "Player"))
+    region = str(res.get("player_region") or "")
+    level = str(res.get("player_level") or "")
+
+    player_extra = []
+    if _is_valid_value(region):
+        player_extra.append(f"🌍 <code>{escape_html(region)}</code>")
+    if _is_valid_value(level):
+        player_extra.append(f"🏅 <code>LVL {escape_html(level)}</code>")
+    player_extra_line = f"📌 <b>Маълумот:</b> {' | '.join(player_extra)}\n" if player_extra else ""
+
+    before_l = str(res.get("first_before") or "N/A")
+    after_l = str(res.get("last_after") or "N/A")
+
+    if likes_added > 0:
+        header = f"✅ <b>{escape_html(status_title)}</b>"
+        if _is_valid_value(before_l) and _is_valid_value(after_l):
+            likes_block = (
+                f"❤️ <b>Лайкҳо:</b> <code>{escape_html(before_l)}</code> ➡️ <b><code>{escape_html(after_l)}</code></b> "
+                f"(<b><code>+{int(likes_added)}</code></b>)\n"
+            )
+        else:
+            likes_block = f"❤️ <b>Лайки иловашуда:</b> <b><code>+{int(likes_added)}</code></b>\n"
+    else:
+        header = f"⚠️ <b>{escape_html(status_title)}</b>"
+        likes_block = f"❌ <b>Сабаб:</b> <i>{escape_html(error_reason or 'Номаълум')}</i>\n"
+
+    quota_block = _format_api_quota_block(res, usage_info, likes_added)
+
+    dm_text = (
+        f"{header}\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"👤 <b>Фармоишгар:</b> {user_mention}{username_part}\n"
+        f"🆔 <b>TG ID:</b> <code>{user.id}</code> • <b>Мақом:</b> {role_badge}\n"
+        f"📢 <b>Гурӯҳ:</b> <b>{chat_title}</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"🎮 <b>Бозингар:</b> <code>{nickname}</code>\n"
+        f"🆔 <b>FF UID:</b> <code>{escape_html(uid)}</code>\n"
+        f"{player_extra_line}"
+        f"{likes_block}"
+        f"━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"📊 <b>ҲИСОБОТИ ДАРХОСТҲО (ҚАБЛ ➡️ БАЪД):</b>\n"
+        f"{quota_block}\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"🕒 <i>Вақт: {now_str}</i>"
     )
+
     for admin_id in ADMIN_IDS:
         try:
-            await context.bot.send_message(chat_id=admin_id, text=msg, parse_mode="HTML")
+            await context.bot.send_message(
+                chat_id=admin_id,
+                text=dm_text,
+                parse_mode="HTML",
+            )
         except Exception as exc:
-            logging.warning(f"Admin notify error ({admin_id}): {exc}")
+            logging.warning(f"Admin DM notify error ({admin_id}): {exc}")
 
 
 async def run_kinematic_animation(progress_msg, uid: str, amount: int, vip_flag: bool = False, has_gif: bool = False, api_task=None):
-    badge = "👑 <b>PARNETKA VIP</b>" if vip_flag else "⚡️ <b>PARNETKA ENGINE</b>"
+    badge = "💎 <b>PARNETKA VIP • TURBO</b>" if vip_flag else "⚡️ <b>PARNETKA ENGINE • PRO</b>"
     frames = [
-        ("⠋", "Пайвастшавӣ ба сервер (то 120с)...", "▰▱▱▱▱▱▱▱", "12%"),
-        ("⠙", "Санҷиши профили UID...", "▰▰▰▱▱▱▱▱", "28%"),
-        ("⠹", f"Омодасозии +{amount} лайк...", "▰▰▰▰▱▱▱▱", "46%"),
-        ("⠸", "Расондани лайкҳо аз сервер...", "▰▰▰▰▰▱▱▱", "64%"),
-        ("⠼", "Интизори тасдиқи пурраи сервер...", "▰▰▰▰▰▰▱▱", "80%"),
-        ("⠴", "Анҷомёбии фиристодан...", "▰▰▰▰▰▰▰▱", "92%"),
-        ("🏆", "Анҷом ёфт! Натиҷа...", "▰▰▰▰▰▰▰▰", "100%"),
+        ("🛰", "Пайвастшавӣ ба кластери API...", "▰▰▱▱▱▱▱▱▱▱", "10%"),
+        ("🔎", f"Санҷиши профили UID <code>{uid}</code>...", "▰▰▰▰▱▱▱▱▱▱", "26%"),
+        ("⚡", f"Омодасозии бастаи <code>+{amount}</code> лайк...", "▰▰▰▰▰▰▱▱▱▱", "48%"),
+        ("🚀", "Ирсоли лайкҳо ба аккаунт...", "▰▰▰▰▰▰▰▰▱▱", "70%"),
+        ("🛡", "Тасдиқи лайкҳои нав дар сервер...", "▰▰▰▰▰▰▰▰▰▱", "88%"),
+        ("🏆", "Ирсол бо муваффақият анҷом ёфт!", "▰▰▰▰▰▰▰▰▰▰", "100%"),
     ]
     for idx, (spinner, status, bar, pct) in enumerate(frames):
         if api_task is not None and api_task.done() and idx < len(frames) - 1:
             break
-        await asyncio.sleep(10.0)
+        await asyncio.sleep(6.0)
         if api_task is not None and api_task.done() and idx < len(frames) - 1:
             break
         frame_text = (
-            f"{badge} • <code>{uid}</code>\n"
+            f"{badge}\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🆔 <b>UID:</b> <code>{uid}</code>  |  🎯 <b>Ҳадаф:</b> <code>+{amount} ❤️</code>\n"
             f"<blockquote>{spinner} <b>{status}</b>\n"
-            f"<code>[{bar}]</code> <b>{pct}</b> • <code>+{amount} ❤️</code></blockquote>"
+            f"<code>{bar}</code>  <b>{pct}</b></blockquote>"
         )
         try:
             if has_gif:
@@ -927,7 +1108,6 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_history = db_cache.get("user_history", {})
     usage_info = _normalize_new_server_usage(db_cache.get("new_server_usage"))
 
-    # Санҷиши лимити 10 дархости муваффақи сервери нав (барои сарфаи баланс)
     if not admin_flag and not vip_flag and int(usage_info.get("success_count", 0)) >= NEW_API_MAX_REQUESTS:
         await update.message.reply_text(
             f"⛔ <b>ЛИМИТИ СЕРВЕР ({NEW_API_MAX_REQUESTS} ДАРХОСТ) ПУР ШУД!</b>\n"
@@ -1034,11 +1214,13 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db_cache["user_history"] = user_history
             await save_state()
 
-        badge = "👑 <b>PARNETKA VIP</b>" if vip_flag else "⚡️ <b>PARNETKA ENGINE</b>"
+        badge = "💎 <b>PARNETKA VIP • TURBO</b>" if vip_flag else "⚡️ <b>PARNETKA ENGINE • PRO</b>"
         start_text = (
-            f"{badge} • <code>{uid}</code>\n"
-            f"<blockquote>🔄 <b>Оғози санҷиш...</b>\n"
-            f"<code>[▱▱▱▱▱▱▱▱]</code> <b>1%</b> • <code>+{amount} ❤️</code></blockquote>"
+            f"{badge}\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🆔 <b>UID:</b> <code>{uid}</code>  |  🎯 <b>Ҳадаф:</b> <code>+{amount} ❤️</code>\n"
+            f"<blockquote>🔄 <b>Оғози раванди ирсол...</b>\n"
+            f"<code>▱▱▱▱▱▱▱▱▱▱</code>  <b>2%</b></blockquote>"
         )
 
         if has_gif:
@@ -1123,14 +1305,18 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else:
                 await progress.edit_text(err_text, parse_mode="HTML", reply_markup=DEVELOPER_KEYBOARD)
 
-            await notify_admins_new_server(
+            await send_admin_like_dm(
                 context=context,
+                user=user,
+                chat=update.effective_chat,
                 uid=uid,
-                nickname=res.get("nickname") or "Player",
-                status_text=f"Нашуд ({err_raw or 'Error'})",
+                res=res,
                 likes_added=0,
                 usage_info=usage_info,
-                api_remaining=str(res.get("remaining_limit") or "N/A"),
+                status_title="ДАРХОСТИ ЛАЙК НОМУВАФФАҚ ШУД",
+                error_reason=err_raw or "Ин UID аллакай лайк гирифтааст",
+                is_vip=vip_flag,
+                is_admin=admin_flag,
             )
             return
 
@@ -1156,82 +1342,84 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         record_daily_stat(likes_given, admin_flag, vip_flag)
         await save_state()
 
-        player_level = find_level_recursive(res["raw_first"]) or await fetch_player_level(uid)
+        player_level = (
+            res.get("player_level")
+            if _is_valid_value(res.get("player_level"))
+            else (find_level_recursive(res["raw_first"]) or await fetch_player_level(uid))
+        )
         before_likes = str(res["first_before"])
         after_likes = str(res["last_after"])
         raw_nickname = str(res["nickname"])
         final_uid = str(res["uid"] or uid)
 
         level_line = (
-            f"🏅 <b>Уровень:</b> <code>LVL {escape_html(player_level)}</code>\n"
+            f"🏅 <b>Сатҳ (LVL):</b> <code>{escape_html(player_level)}</code>\n"
             if _is_valid_value(player_level)
             else ""
         )
 
         if _is_valid_value(before_likes) and _is_valid_value(after_likes):
             likes_line = (
-                f"💔 <b>Было:</b> <code>{escape_html(before_likes)}</code>  |  "
-                f"❤️‍🔥 <b>Добавлено:</b> <b><code>+{likes_given}</code></b>  |  "
-                f"🏆 <b>Стало:</b> <b><code>{escape_html(after_likes)}</code></b>\n"
+                f"📊 <b>Ҳисоби лайкҳо:</b>\n"
+                f"<blockquote>"
+                f"📉 <b>Буд:</b> <code>{escape_html(before_likes)}</code>  ➡️  "
+                f"📈 <b>Шуд:</b> <b><code>{escape_html(after_likes)}</code></b>\n"
+                f"❤️‍🔥 <b>Илова шуд:</b> <b><code>+{likes_given}</code></b>"
+                f"</blockquote>\n"
             )
         elif _is_valid_value(after_likes):
             likes_line = (
-                f"❤️‍🔥 <b>Добавлено:</b> <b><code>+{likes_given}</code></b>  |  "
-                f"🏆 <b>Стало:</b> <b><code>{escape_html(after_likes)}</code></b>\n"
+                f"📊 <b>Ҳисоби лайкҳо:</b>\n"
+                f"<blockquote>"
+                f"📈 <b>Шуд:</b> <b><code>{escape_html(after_likes)}</code></b>\n"
+                f"❤️‍🔥 <b>Илова шуд:</b> <b><code>+{likes_given}</code></b>"
+                f"</blockquote>\n"
             )
         else:
-            likes_line = f"❤️‍🔥 <b>Добавлено:</b> <b><code>+{likes_given}</code></b>\n"
+            likes_line = (
+                f"📊 <b>Ҳисоби лайкҳо:</b>\n"
+                f"<blockquote>❤️‍🔥 <b>Илова шуд:</b> <b><code>+{likes_given}</code></b></blockquote>\n"
+            )
 
         if vip_flag:
             vip_exp_time = float(db_cache["vips"][uid])
             vip_rem_str = format_remaining(vip_exp_time - completed_now)
-            status_line = f"💎 <b>VIP-СТАТУС:</b> Осталось <code>{escape_html(vip_rem_str)}</code>"
+            status_line = f"💎 <b>Мақоми VIP:</b> <code>{escape_html(vip_rem_str)}</code> боқӣ монд"
         elif admin_flag:
             vip_rem_str = ""
-            status_line = "👑 <b>РЕЖИМ АДМИНА:</b> Без ограничения 24 часа"
+            status_line = "👑 <b>Ҳолати АДМИН:</b> Бе маҳдудияти 24 соат"
         else:
             vip_rem_str = ""
             unlock_ts = completed_now + COOLDOWN_TIME
             rem_hms = format_hms(unlock_ts - time.time())
             unlock_str = format_unlock_clock(unlock_ts)
             status_line = (
-                f"⏳ <b>Осталось:</b> <code>{rem_hms}</code>\n"
-                f"🔓 <b>Следующий лайк:</b> <code>{unlock_str}</code>"
+                f"⏳ <b>Боқимонда то лимити навбатӣ:</b> <code>{rem_hms}</code>\n"
+                f"🔓 <b>Лайки навбатӣ:</b> <code>{unlock_str}</code>"
             )
 
         caption_html = (
-            f"⚡️ <b>PARNETKA LIKES • BOOSTED</b> ⚡️\n"
-            f"🎮 <b>Игрок:</b> <code>{escape_html(raw_nickname)}</code>\n"
+            f"⚡️ <b>PARNETKA LIKES • ИРСОЛ ШУД</b> ⚡️\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🎮 <b>Бозингар:</b> <code>{escape_html(raw_nickname)}</code>\n"
             f"{level_line}"
             f"🆔 <b>UID:</b> <code>{escape_html(final_uid)}</code>\n"
             f"{likes_line}"
             f"{status_line}"
         )
 
-        try:
-            chat_info = update.effective_chat
-            chat_name = escape_html(chat_info.title if chat_info.type != "private" else "Чат бо шахсият")
-            user_mention = f"<a href='tg://user?id={user.id}'>{escape_html(user.full_name or 'Номаълум')}</a>"
-
-            admin_notification = (
-                f"⚡️ <b>ГУЗОРИШИ ЛАЙК (firstsmmpanel.shop)</b>\n"
-                f"━━━━━━━━━━━\n"
-                f"👤 <b>Зананда:</b> {user_mention} (ID: <code>{user.id}</code>)\n"
-                f"📢 <b>Гурӯҳ:</b> <b>{chat_name}</b>\n"
-                f"🎮 <b>Бозингар:</b> <code>{escape_html(raw_nickname)}</code>\n"
-                f"🆔 <b>UID:</b> <code>{escape_html(final_uid)}</code>\n"
-                f"❤️‍🔥 <b>Илова шуд:</b> <code>+{likes_given} лайк</code>\n"
-                f"🔢 <b>Лимити ҳифзшуда:</b> <code>{usage_info.get('success_count', 0)}/{NEW_API_MAX_REQUESTS}</code>\n"
-                f"📉 <b>Лимити боқимондаи API:</b> <code>{escape_html(str(res.get('remaining_limit') or 'N/A'))}</code>"
-            )
-            for admin_id in ADMIN_IDS:
-                await context.bot.send_message(
-                    chat_id=admin_id,
-                    text=admin_notification,
-                    parse_mode="HTML",
-                )
-        except Exception as admin_err:
-            logging.error(f"Admin notification error: {admin_err}")
+        await send_admin_like_dm(
+            context=context,
+            user=user,
+            chat=update.effective_chat,
+            uid=final_uid,
+            res=res,
+            likes_added=likes_given,
+            usage_info=usage_info,
+            status_title="ЛАЙКИ НАВ ДАР ГУРУҲ ФИРИСТОДА ШУД!",
+            is_vip=vip_flag,
+            is_admin=admin_flag,
+        )
 
         card_buf = build_like_result_card(
             nickname=raw_nickname,
