@@ -626,6 +626,16 @@ def _collect_all_strings(obj) -> str:
     return " ".join(parts)
 
 
+def build_new_server_test_url(uid: str = "18778177236", server_name: str = NEW_API_SERVER_NAME) -> str:
+    query_str = urllib.parse.urlencode({
+        "region": server_name,
+        "uid": uid,
+        "userkey": NEW_API_KEY,
+    })
+    sep = "&" if "?" in NEW_API_URL else "?"
+    return f"{NEW_API_URL}{sep}{query_str}"
+
+
 async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_API_SERVER_NAME) -> dict:
     nickname = "Player"
     resp_uid = uid
@@ -664,13 +674,7 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
             "raw_first": {},
         }
 
-    query_str = urllib.parse.urlencode({
-        "region": server_name,
-        "uid": uid,
-        "userkey": NEW_API_KEY,
-    })
-    sep = "&" if "?" in NEW_API_URL else "?"
-    url = f"{NEW_API_URL}{sep}{query_str}"
+    url = build_new_server_test_url(uid=uid, server_name=server_name)
 
     timeout = aiohttp.ClientTimeout(total=120)
     async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -1817,7 +1821,35 @@ async def health_check():
         "status": "Bot is alive!",
         "api_url": NEW_API_URL,
         "max_requests": NEW_API_MAX_REQUESTS,
+        "test_server_url": build_new_server_test_url(),
     }
+
+
+@app.get("/test-server")
+@app.get("/api/test-server")
+async def test_new_server(uid: str = "18778177236", region: str = NEW_API_SERVER_NAME):
+    clean_uid = uid.strip() if uid and uid.strip().isdigit() else "18778177236"
+    clean_region = region.strip() if region and region.strip() else NEW_API_SERVER_NAME
+    target_url = build_new_server_test_url(uid=clean_uid, server_name=clean_region)
+    timeout = aiohttp.ClientTimeout(total=30)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        try:
+            async with session.get(target_url) as resp:
+                body_text = await resp.text()
+                try:
+                    parsed_body = json.loads(body_text) if body_text else {}
+                except Exception:
+                    parsed_body = body_text
+                return {
+                    "target_url": target_url,
+                    "http_status": resp.status,
+                    "response": parsed_body,
+                }
+        except Exception as exc:
+            return {
+                "target_url": target_url,
+                "error": str(exc),
+            }
 
 
 @app.post("/")
