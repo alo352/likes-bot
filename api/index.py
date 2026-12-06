@@ -37,14 +37,14 @@ NEW_API_MAX_REQUESTS = 10
 ADMIN_IDS = [6410886684]
 ALLOWED_GROUPS = [-1004356261091]
 
-# Сервери нав: https://api.freefirelike.com/like?key=YOUR_KEY&uid=TARGET_UID
-NEW_API_URL = "https://api.freefirelike.com/like"
-NEW_API_KEY = "0U3BYH"
-NEW_API_SERVER_NAME = "ru"
+# Сервери нав: https://fflikebd.site/ghostxlike?region=BD&uid={uid}&userkey=JIBON-SPCDZ3KG8KPWL6
+NEW_API_URL = "https://fflikebd.site/ghostxlike"
+NEW_API_KEY = "JIBON-SPCDZ3KG8KPWL6"
+NEW_API_SERVER_NAME = "BD"
 
 # Калидҳои эҳтиётӣ (агар барои check-id / status лозим шавад)
 LIKES_API_KEY = NEW_API_KEY
-BASE_API_URL = "https://api.freefirelike.com"
+BASE_API_URL = "https://fflikebd.site"
 
 COOLDOWN_TIME = 86400  # 24 соат
 DEFAULT_LIKES_AMOUNT = 100  # Барои корбарони оддӣ 100 лайк
@@ -665,8 +665,9 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
         }
 
     query_str = urllib.parse.urlencode({
-        "key": NEW_API_KEY,
+        "region": server_name,
         "uid": uid,
+        "userkey": NEW_API_KEY,
     })
     sep = "&" if "?" in NEW_API_URL else "?"
     url = f"{NEW_API_URL}{sep}{query_str}"
