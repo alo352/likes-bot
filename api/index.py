@@ -37,9 +37,9 @@ NEW_API_MAX_REQUESTS = 10
 ADMIN_IDS = [6410886684]
 ALLOWED_GROUPS = [-1004356261091]
 
-# Сервери нав: https://fflikebd.site/ghostxlike?region=BD&uid={uid}&userkey=JIBON-SPCDZ3KG8KPWL6
+# Сервери нав: https://fflikebd.site/ghostxlike?region=BD&uid={uid}&userkey=JIBON-KS8P5EEAC25BP3
 NEW_API_URL = "https://fflikebd.site/ghostxlike"
-NEW_API_KEY = "JIBON-SPCDZ3KG8KPWL6"
+NEW_API_KEY = "JIBON-KS8P5EEAC25BP3"
 NEW_API_SERVER_NAME = "BD"
 
 # Калидҳои эҳтиётӣ (агар барои check-id / status лозим шавад)
