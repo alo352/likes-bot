@@ -626,10 +626,26 @@ def _collect_all_strings(obj) -> str:
     return " ".join(parts)
 
 
+SUPPORTED_REGIONS = ("BD", "IND", "SG", "ID", "TH", "PK", "ME", "BR", "SAC", "NA", "EU", "VN", "TW", "RU")
+
+
+def sanitize_region_code(raw_region: str, fallback: str = NEW_API_SERVER_NAME) -> str:
+    cleaned = re.sub(r"[^A-Za-z]", "", str(raw_region or "")).upper()
+    if cleaned in SUPPORTED_REGIONS:
+        return cleaned
+    for code in SUPPORTED_REGIONS:
+        if cleaned.startswith(code):
+            return code
+    fb = re.sub(r"[^A-Za-z]", "", str(fallback or "BD")).upper()
+    return fb if fb in SUPPORTED_REGIONS else "BD"
+
+
 def build_new_server_test_url(uid: str = "18778177236", server_name: str = NEW_API_SERVER_NAME) -> str:
+    clean_uid = "".join(ch for ch in str(uid or "18778177236") if ch.isdigit()) or "18778177236"
+    clean_region = sanitize_region_code(server_name)
     query_str = urllib.parse.urlencode({
-        "region": server_name,
-        "uid": uid,
+        "region": clean_region,
+        "uid": clean_uid,
         "userkey": NEW_API_KEY,
     })
     sep = "&" if "?" in NEW_API_URL else "?"
@@ -653,6 +669,27 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
     total_added = 0
     last_error = ""
     raw_first = {}
+
+    current_usage = _normalize_new_server_usage(db_cache.get("new_server_usage"))
+    if int(current_usage.get("success_count", 0)) >= NEW_API_MAX_REQUESTS:
+        return {
+            "total_added": 0,
+            "first_before": "N/A",
+            "last_after": "N/A",
+            "remaining_limit": "0",
+            "daily_limit": "N/A",
+            "daily_usage": "N/A",
+            "daily_remaining": "N/A",
+            "monthly_limit": "N/A",
+            "monthly_usage": "N/A",
+            "monthly_remaining": "N/A",
+            "player_region": "N/A",
+            "player_level": "N/A",
+            "nickname": nickname,
+            "uid": resp_uid,
+            "error": f"Лимити сервер ({NEW_API_MAX_REQUESTS}/{NEW_API_MAX_REQUESTS}) пур шудааст",
+            "raw_first": {},
+        }
 
     if not NEW_API_URL or not NEW_API_KEY:
         return {
@@ -1116,15 +1153,20 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_history = db_cache.get("user_history", {})
     usage_info = _normalize_new_server_usage(db_cache.get("new_server_usage"))
 
-    if not admin_flag and not vip_flag and int(usage_info.get("success_count", 0)) >= NEW_API_MAX_REQUESTS:
+    if int(usage_info.get("success_count", 0)) >= NEW_API_MAX_REQUESTS:
+        admin_hint = (
+            "\n🛠 <i>Барои навсозии лимит фармони</i> <code>/reset server</code><i>-ро истифода баред.</i>"
+            if admin_flag
+            else f"\n📩 Барои навсозии лимит ба админ муроҷиат кунед: 👉 <b>@parnetka</b>{VIP_PROMO_FOOTER}"
+        )
         await update.message.reply_text(
             f"⛔ <b>ЛИМИТИ СЕРВЕР ({NEW_API_MAX_REQUESTS} ДАРХОСТ) ПУР ШУД!</b>\n"
             f"━━━━━━━━━━━\n"
             f"🔢 <b>Истифодашуда:</b> <code>{usage_info.get('success_count', 0)}/{NEW_API_MAX_REQUESTS}</code>\n"
-            f"📩 Барои навсозии лимит ба админ муроҷиат кунед: 👉 <b>@parnetka</b>"
-            f"{VIP_PROMO_FOOTER}",
+            f"🔒 <i>Пас аз пур шудани {NEW_API_MAX_REQUESTS} дархост, ҳеҷ дархост (ҳатто аз Админ ё VIP) ба сервер фиристода намешавад.</i>"
+            f"{admin_hint}",
             parse_mode="HTML",
-            reply_markup=DEVELOPER_KEYBOARD,
+            reply_markup=None if admin_flag else DEVELOPER_KEYBOARD,
         )
         return
 
@@ -1828,8 +1870,9 @@ async def health_check():
 @app.get("/test-server")
 @app.get("/api/test-server")
 async def test_new_server(uid: str = "18778177236", region: str = NEW_API_SERVER_NAME):
-    clean_uid = uid.strip() if uid and uid.strip().isdigit() else "18778177236"
-    clean_region = region.strip() if region and region.strip() else NEW_API_SERVER_NAME
+    uid_digits = "".join(ch for ch in str(uid or "") if ch.isdigit())
+    clean_uid = uid_digits if (7 <= len(uid_digits) <= 15) else "18778177236"
+    clean_region = sanitize_region_code(region)
     target_url = build_new_server_test_url(uid=clean_uid, server_name=clean_region)
     timeout = aiohttp.ClientTimeout(total=30)
     async with aiohttp.ClientSession(timeout=timeout) as session:
