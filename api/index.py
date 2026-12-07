@@ -34,18 +34,18 @@ BOT_TOKEN = "9160352065:AAFqB00IG11uAXfYt_5sVM5_4NbHXaGlc60"
 WEBHOOK_SECRET = "any_secret_string_123"
 
 # Танзимоти асосии дастрасӣ ва лимит дар дохили код
-NEW_API_MAX_REQUESTS = 10
+NEW_API_MAX_REQUESTS = 12  # Барои корбарон 12 дархост (барои Админ бе лимит)
 ADMIN_IDS = [6410886684]
 ALLOWED_GROUPS = [-1004356261091]
 
-# Сервери нав: https://fflikebd.site/ghostxlike?region=BD&uid={uid}&userkey=JIBON-KS8P5EEAC25BP3
-NEW_API_URL = "https://fflikebd.site/ghostxlike"
-NEW_API_KEY = "JIBON-KS8P5EEAC25BP3"
+# Сервери асосии нав: https://api.freefirelike.com/like?key=9PS8TS&uid={uid}
+NEW_API_URL = "https://api.freefirelike.com/like"
+NEW_API_KEY = "9PS8TS"
 NEW_API_SERVER_NAME = "BD"
 
 # Калидҳои эҳтиётӣ (агар барои check-id / status лозим шавад)
 LIKES_API_KEY = NEW_API_KEY
-BASE_API_URL = "https://fflikebd.site"
+BASE_API_URL = "https://api.freefirelike.com"
 
 COOLDOWN_TIME = 86400  # 24 соат
 DEFAULT_LIKES_AMOUNT = 100  # Барои корбарони оддӣ 100 лайк
@@ -643,17 +643,15 @@ def sanitize_region_code(raw_region: str, fallback: str = NEW_API_SERVER_NAME) -
 
 def build_new_server_test_url(uid: str = "18778177236", server_name: str = NEW_API_SERVER_NAME) -> str:
     clean_uid = "".join(ch for ch in str(uid or "18778177236") if ch.isdigit()) or "18778177236"
-    clean_region = sanitize_region_code(server_name)
     query_str = urllib.parse.urlencode({
-        "region": clean_region,
+        "key": NEW_API_KEY,
         "uid": clean_uid,
-        "userkey": NEW_API_KEY,
     })
     sep = "&" if "?" in NEW_API_URL else "?"
     return f"{NEW_API_URL}{sep}{query_str}"
 
 
-async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_API_SERVER_NAME) -> dict:
+async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_API_SERVER_NAME, is_admin: bool = False) -> dict:
     nickname = "Player"
     resp_uid = uid
     first_before = "N/A"
@@ -672,7 +670,7 @@ async def send_likes_batch(uid: str, target_amount: int, server_name: str = NEW_
     raw_first = {}
 
     current_usage = _normalize_new_server_usage(db_cache.get("new_server_usage"))
-    if int(current_usage.get("success_count", 0)) >= NEW_API_MAX_REQUESTS:
+    if not is_admin and int(current_usage.get("success_count", 0)) >= NEW_API_MAX_REQUESTS:
         return {
             "total_added": 0,
             "first_before": "N/A",
@@ -1154,20 +1152,15 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_history = db_cache.get("user_history", {})
     usage_info = _normalize_new_server_usage(db_cache.get("new_server_usage"))
 
-    if int(usage_info.get("success_count", 0)) >= NEW_API_MAX_REQUESTS:
-        admin_hint = (
-            "\n🛠 <i>Барои навсозии лимит фармони</i> <code>/reset server</code><i>-ро истифода баред.</i>"
-            if admin_flag
-            else f"\n📩 Барои навсозии лимит ба админ муроҷиат кунед: 👉 <b>@parnetka</b>{VIP_PROMO_FOOTER}"
-        )
+    if not admin_flag and int(usage_info.get("success_count", 0)) >= NEW_API_MAX_REQUESTS:
         await update.message.reply_text(
             f"⛔ <b>ЛИМИТИ СЕРВЕР ({NEW_API_MAX_REQUESTS} ДАРХОСТ) ПУР ШУД!</b>\n"
             f"━━━━━━━━━━━\n"
             f"🔢 <b>Истифодашуда:</b> <code>{usage_info.get('success_count', 0)}/{NEW_API_MAX_REQUESTS}</code>\n"
-            f"🔒 <i>Пас аз пур шудани {NEW_API_MAX_REQUESTS} дархост, ҳеҷ дархост (ҳатто аз Админ ё VIP) ба сервер фиристода намешавад.</i>"
-            f"{admin_hint}",
+            f"🔒 <i>Пас аз пур шудани {NEW_API_MAX_REQUESTS} дархост, дархости корбарон ба сервер фиристода намешавад.</i>"
+            f"\n📩 Барои навсозии лимит ба админ муроҷиат кунед: 👉 <b>@parnetka</b>{VIP_PROMO_FOOTER}",
             parse_mode="HTML",
-            reply_markup=None if admin_flag else DEVELOPER_KEYBOARD,
+            reply_markup=DEVELOPER_KEYBOARD,
         )
         return
 
@@ -1286,7 +1279,7 @@ async def like_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode="HTML",
             )
 
-        api_task = asyncio.create_task(send_likes_batch(uid, amount, NEW_API_SERVER_NAME))
+        api_task = asyncio.create_task(send_likes_batch(uid, amount, NEW_API_SERVER_NAME, is_admin=admin_flag))
         await run_kinematic_animation(progress, uid, amount, vip_flag, has_gif, api_task=api_task)
         res = await api_task
 
